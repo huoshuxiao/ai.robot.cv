@@ -19,10 +19,14 @@ skills:
     - Spring Boot
     - Spring Cloud
     - 微服务
+    - 后端开发
     - Oracle
     - PostgreSQL
-    - SQL 优化
-    - 后端开发
+    - MySQL
+    - SQL性能优化
+    - Oracle→PostgreSQL数据库迁移
+    - 自动化测试
+    - 系统移行
   familiar:           # 熟悉技能：加分低于 core，但同样可用于招呼语技能原词
     - Go
     - Node.js
@@ -31,17 +35,21 @@ skills:
     - Selenium
     - GCP
     - AWS
+    - Azure
+    - 华为云
     - ETL
     - 数据治理
+    - 数字化
+    - 大屏
+    - 告警监控
     - Docker
-    - 自动化测试
-    - 性能调优
+    - AI Agent
 
 # ---- 简介（给 AI 的整体画像，不进正文）----
 summary: >-
   21 年 Java 后端开发经验，长期服务金融与通信行业客户。擅长 Spring Cloud / Spring Boot
-  微服务、Oracle 与 PostgreSQL 数据库开发及性能优化，主导过 Oracle→PostgreSQL
-  数据库迁移工具和 Selenium 脚本维护平台，具备从需求分析、技术选型到上线部署的完整交付经验。
+  微服务、数据库开发与性能优化、自动化与工具链建设，具备从需求分析、技术选型到上线部署的完整交付经验。
+  使用 Cursor AI Agent 完成系统移行，使用 Qoder AI Agent 进行个人项目开发。
 
 # ---- 亮点（招呼语的主要素材；AI 按与本岗相关性自选，不强制全用）----
 highlights:
@@ -50,6 +58,8 @@ highlights:
   - 主导 Selenium 脚本维护平台，减少回归测试约 40% 工时
   - 负责华为全连接大会（HC）与 MWC 巴塞罗那数字化保障系统，实现秒级数据刷新
   - 制定统一 API 规范与技术文档，显著降低跨团队沟通成本
+  - 性能调优及解决问题的调查资料的做成
+  - 熟悉 AI Agent 的使用方式
 
 # ---- 学历（note 是硬事实：非全日制、无学位证；岗位要求统招/全日制/学位时硬拦）----
 education:
@@ -103,4 +113,4 @@ greeting_style: 专业、简洁，突出 Java 后端、数据库迁移与自动�
 projects:
   - 项目后期入场：负责解决测试人员提出的问题，包括问题调查、问题解决、资料做成、性能调优等
   - 使用 Cursor AI Agent 完成系统移行
-  - 个人项目：使用 Qoder 进行个人项目开发
+  - 个人项目：使用 Qoder AI Agent 进行个人项目开发

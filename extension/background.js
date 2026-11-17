@@ -78,9 +78,19 @@ async function aiGreeting(job) {
     });
     const data = await response.json();
     if (!response.ok || !data.ok) {
+      // A 档（11-16 用户选）：模板回退时桥给的是 ok:false + 正文（source=template）。
+      // 以前这里只回 error，把正文丢了 ⇒ content.js 判 greeting-null、整条候选不进 results，
+      // 五道守卫每判回一条模板就少一个可发候选。现在把正文/来源/分数原样透传，让扩展自己决定。
       return {
         ok: false,
         error: data.error || `bridge HTTP ${response.status}`,
+        greeting: data.greeting || "",
+        source: data.source || "",
+        score: data.score,
+        minScore: data.min_score,
+        passed: data.passed,
+        risks: data.risks || [],
+        reject_reason: data.reject_reason || "",
         elapsed: Date.now() - started,
       };
     }

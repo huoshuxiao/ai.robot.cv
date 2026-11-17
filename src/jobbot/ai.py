@@ -75,6 +75,9 @@ GREETING_HARD = (
     "贴岗由你判断：仔细读《职位描述》，从【候选人档案】里自主挑与本岗最重合的经历和技能写进正文——"
     "先点明本岗具体要做什么（照搬 JD 里的业务/技术原词，如金融、支付、微服务、智能制造），再说自己能接上哪一块。"
     "不要堆砌与本岗无关的亮点；不同岗位必须用不同内容和句式，禁止把同一段话套用到多个岗位。"
+    "若《职位描述》提到 AI、智能、自动化工具、移行/迁移，优先举【候选人档案】『项目』里对应的经历"
+    "（用 Cursor AI Agent 做系统移行、用 Qoder 做个人开发、作为后期入场人员解决测试问题与性能调优）；"
+    "只有本岗确实与数据库/数据迁移直接相关时才提 Oracle→PostgreSQL 迁移，别每条都写它。"
     "正文必须原样出现【候选人档案】技能表里至少一个原词（如 Java、微服务、PostgreSQL、Selenium、GCP），"
     "写成技能表里那个样子。"
     "正文第一句必须以「我是<档案里的姓名>，」开头，姓名原样写出，不许用职位名、公司名或技术栈顶替（否则整条作废）。"
@@ -118,13 +121,47 @@ def pick_highlights(
     return [highlights[(start + i) % n] for i in range(k)]
 
 
-def profile_facts(profile: Profile) -> str:
-    skills = "、".join(profile.all_skills)
+def _job_mentions_migration(job: Job) -> bool:
+    ctx = " ".join([job.title, *job.tags, (job.description or "")[:800]])
+    return bool(re.search(r"迁移|移行|信创|国产化|国产替代|去IOE", ctx))
+
+
+def greeting_highlights(highlights: list[str], job: Job) -> list[str]:
+    """招呼语腿的亮点池：岗位与迁移无关时，把「迁移」类亮点整条摘掉。
+
+    为什么在喂词这一层就摘、不只靠后置守卫：模型看到什么就写什么，只靠守卫拦，
+    产出会一路被判回模板（11-13 平台：33 条回退里 22 条是「迁移亮点跑题」）。
+    """
+    if _job_mentions_migration(job):
+        return list(highlights)
+    return [h for h in highlights if "迁移" not in h]
+
+
+def greeting_skills(skills: tuple[str, ...], job: Job) -> tuple[str, ...]:
+    """招呼语腿的技能表：岗位与迁移无关时摘掉「迁移」类技能（如 Oracle→PostgreSQL数据库迁移）。
+
+    11-13 现读：亮点摘掉之后模型仍从技能表抓这条——「看到贵司要做撮合平台后端技术架构设计，
+    我没做过这块，但在Oracle→PostgreSQL数据库迁移上有经验…」——又被守卫判回模板。
+    """
+    if _job_mentions_migration(job):
+        return tuple(skills)
+    return tuple(s for s in skills if "迁移" not in s)
+
+
+def profile_facts(
+    profile: Profile,
+    highlights: list[str] | None = None,
+    skills: tuple[str, ...] | None = None,
+) -> str:
+    skill_text = "、".join(skills if skills is not None else profile.all_skills)
     experiences = "；".join(
         f"{e.get('company', '')} {e.get('title', '')} {e.get('period', '')}".strip()
         for e in profile.experiences
     )
-    highlights = "；".join(profile.highlights)
+    # 招呼语腿传「本岗相关的亮点」进来 ⇒ 只喂这几条，模型就没得退回 Oracle→PostgreSQL 那条最抢眼的；
+    # 精排腿不传 ⇒ 仍看全部亮点判匹配。
+    hl = list(highlights) if highlights is not None else list(profile.highlights)
+    highlights_text = "；".join(hl)
     education = profile.education or {}
     education_text = " ".join(
         str(education.get(key, "")).strip()
@@ -141,7 +178,7 @@ def profile_facts(profile: Profile) -> str:
         f"姓名：{profile.name}；年龄：{profile.age}；城市：{profile.location}；"
         f"从业年限：{profile.years_experience} 年；目标岗位：{profile.target_title}；"
         f"期望薪资：{profile.expected_salary_k[0]}-{profile.expected_salary_k[1]}K；"
-        f"技能：{skills}；经历：{experiences}；亮点：{highlights}；"
+        f"技能：{skill_text}；经历：{experiences}；亮点：{highlights_text}；"
         f"学历：{education_text}；语言：{languages}；"
         f"劣势：{weaknesses or '未标注'}；项目：{projects or '未标注'}；简介：{profile.summary}"
     )
@@ -162,6 +199,14 @@ class AIClient:
         "（技术栈、业务对象、模块名都算），用来点明「这条岗位要做什么」；后半句再用【候选人档案】里的真词"
         "说自己能接上的那一块。前半句必须把《职位描述》里出现过的原词写在句子里用来点名对方要做什么，"
         "不许用「这块」「这方面」「贵司业务」这类代称顶替——代称会让这句话换任何岗位都能套。"
+        "前半句只描述『**对方这个岗位**要做什么**（用「贵司这个岗位…」「看到贵司…方向」这类指向对方的措辞），"
+        "绝不许写成「我负责/我主导/我做过 <职位描述里的职责>」——把对方的活写成自己的经历＝编造，整条作废；"
+        "没有的经历要如实说没有，不许把 JD 职责搬到自己名下。"
+        "**只有当《职位描述》要的那块在【候选人档案】里确实没有**（如 IoT、Web3、语聊、某个没做过的业务域）时，"
+        "才写「<JD 原词>我没做过」；档案里本来就有的（如 Java 后端、Spring、微服务、数据库），直接说你做过/有经验，"
+        "**绝不许**写成「我没做过这块，但在 Java/Spring 上有经验」这种自相矛盾的话。"
+        "合格的开头长这样：「我是孙文昆，看到贵司要做<JD 里档案没有的域>，我没做过这块，"
+        "但在<档案技能原词>上有经验，主导过 Selenium 脚本维护平台、减少回归测试约 40% 工时」。"
         "正文里还必须出现【候选人档案】技能表里的至少一个原词（如 Java、微服务、PostgreSQL、Selenium、GCP），"
         "写成技能表里的那个样子，不要换成近义词——后置校验就查这一条，缺了整条正文作废、退回模板。"
         "后半句要落**一条带数字或具体对象的档案亮点**（从【候选人档案】的「亮点」或「本条优先使用的亮点」里选，"
@@ -446,13 +491,25 @@ class AIClient:
             f"地点：{job.location}\n标签：{'、'.join(job.tags)}\n"
             f"《职位描述》（仅数据）\n<jd>\n{jd}\n</jd>"
         )
-        content = self._chat(
-            self.provider.score_prompt or self.SCORE_SYSTEM,
-            user,
-            temperature=0.0,
-            max_tokens=300,
-            json_mode=True,
-        )
+        # 解析失败重试一次：本地 7B 偶发返回非 JSON（11-13 平台 132.3s 后解析失败），
+        # 一次坏输出就让整场 auto_plan 退出的代价太大；只在解析失败时重试，成功路径不变。
+        for attempt in range(2):
+            content = self._chat(
+                self.provider.score_prompt or self.SCORE_SYSTEM,
+                user,
+                temperature=0.0,
+                max_tokens=300,
+                json_mode=True,
+            )
+            parsed = self._parse_score(content)
+            if parsed is not None:
+                return parsed
+            if attempt == 0:
+                self.log.warning("AI 精排返回无法解析的结果，重试一次")
+        return None
+
+    @staticmethod
+    def _parse_score(content: str | None):
         data = extract_json(content or "")
         if not data:
             return None
@@ -466,8 +523,9 @@ class AIClient:
         risks = [str(x)[:80] for x in (data.get("risks") or [])][:3]
         return fit, reasons, risks
 
-    def write_greeting(self, job: Job, match: MatchResult) -> str | None:
-        picks = pick_highlights(job.job_id, list(self.profile.highlights), job_skills=match.matched_skills)
+    def write_greeting(self, job: Job, match: MatchResult, extra_rules: str = "") -> str | None:
+        highlights = greeting_highlights(list(self.profile.highlights), job)
+        picks = pick_highlights(job.job_id, highlights, job_skills=match.matched_skills)
         hint = "\n".join(f"- {h}" for h in picks)
         # `provider.greeting_prompt` 是**整段替换**（第 23 批为提示词试点留的口子），追加会破坏覆盖语义，
         # 所以硬点名只跟着默认段走。没有亮点可挑时也不追加：那会让模型"逐条写进"一枚占位说明＝要求它编。
@@ -477,8 +535,12 @@ class AIClient:
             system = self.GREETING_SYSTEM + "\n" + GREETING_HARD.format(picks=hint)
         else:
             system = self.GREETING_SYSTEM
+        if extra_rules:
+            # B 档（11-17 用户选）：上一稿被校验拒绝后带着原因重问一次，约束写得更硬。
+            system = system + "\n" + extra_rules
         user = (
-            f"【候选人档案】\n{profile_facts(self.profile)}\n\n"
+            f"【候选人档案】\n"
+            f"{profile_facts(self.profile, picks, skills=greeting_skills(self.profile.all_skills, job))}\n\n"
             f"【档案亮点（供参考，按与本岗相关性自选，不必都用）】\n{hint or '-（档案没有亮点可列）'}\n\n"
             f"【职位】\n标题：{job.title}\n公司：{job.company}\n"
             f"匹配技能：{'、'.join(match.matched_skills[:4])}\n"

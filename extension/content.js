@@ -259,6 +259,12 @@
       log(`AI 失败：${error}`);
       return null;
     }
+    if ((result.source || "template") !== "ai") {
+      // B 档（11-17 用户选）：桥已在内部带原因重问过一次；仍是模板就**不发送**，让该候选落到 skipped。
+      setStatus("仅模板（B 档不发送）");
+      log(`仅模板不发送：${result.reject_reason || result.error || "回退模板"}`);
+      return null;
+    }
     const greeting = result.greeting.replace(/\s+/g, " ").trim().slice(0, 160);
     state.greeting = greeting;
     setGreeting(greeting);
@@ -1399,6 +1405,17 @@
     setStatus(`自动发送完成：${sent}/${state.jobs.length}，已导出结果`);
   }
 
+  async function armSendWatchdog(index, jobId, run) {
+    // 单条发不出去时（找不到确认、聊天页没起来）整个发送腿会永远停在当下这格——11-16 18:27 就卡在 index=1。
+    // 90 秒还没推进就记 failed 并前进；推进了（index 变了）就什么都不做。
+    await sleep(90000);
+    const stored = await chrome.storage.local.get(AUTO_SEND_KEY);
+    const st = stored[AUTO_SEND_KEY];
+    if (!st || !st.active || st.run !== run) return;
+    if (st.index !== index || st.currentJobId !== jobId) return;
+    await autoSendAdvance(st, false, "等待聊天页超时（90 秒未确认发送）", "failed");
+  }
+
   async function autoSendAdvance(state, ok, error, recordStatus) {
     const current = state.jobs[state.index];
     if (!current) {
@@ -1527,15 +1544,35 @@
     await sleep(2500);
 
     const modal = qa(".dialog-wrap, .dialog-container").find(visible);
+    // 诊断（11-16 平台改版）：BOSS 点「继续沟通」会先发它自己的默认招呼并弹「已向BOSS发送消息」，
+    // 我们的 AI 招呼发不出去。把弹窗 HTML 前 2KB 与按钮候选存进发送状态，下一次跑能直接照 DOM 改选择器。
+    if (modal) {
+      const cands = Array.from(modal.querySelectorAll("a,button,div,span"))
+        .filter(visible)
+        .map((el) => `${el.tagName}:${text(el).slice(0, 12)}`)
+        .slice(0, 12);
+      state.sendDiag = {
+        modal: modal.outerHTML.slice(0, 2000),
+        buttons: cands,
+        at: new Date().toISOString(),
+      };
+      await saveAutoSend(state);
+    }
     let continueButton = null;
     if (modal) {
-      continueButton = Array.from(
-        modal.querySelectorAll("a,button,div,span")
-      ).find((el) => visible(el) && text(el).includes("继续沟通"));
+      // 11-17 平台实测：真实按钮是 `<span class="btn btn-sure" ka="dialog_confirm">继续沟通</span>`，
+      // 旧代码用 text().includes("继续沟通") 先命中**外层 DIV**（「留在此页继续沟通」），点它没反应，
+      // 聊天页永远不开 ⇒ 每条都 90 秒超时。先按 ka 属性点，再退回“精确文本”且取最内层。
+      continueButton = modal.querySelector('[ka="dialog_confirm"]');
+      if (!continueButton || !visible(continueButton)) {
+        continueButton = Array.from(modal.querySelectorAll("a,button,div,span"))
+          .filter((el) => visible(el) && text(el).trim() === "继续沟通")
+          .pop();
+      }
     }
     if (!continueButton) {
       continueButton = qa("a,button,div,span").find(
-        (el) => visible(el) && text(el) === "继续沟通"
+        (el) => visible(el) && text(el).trim() === "继续沟通"
       );
     }
     if (continueButton) {
@@ -1548,6 +1585,7 @@
       return;
     }
     setStatus("等待聊天页发送 AI 招呼…");
+    await armSendWatchdog(state.index, current.job.id, state.run);
   }
 
   async function autoSendInit(params) {

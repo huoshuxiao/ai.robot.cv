@@ -242,8 +242,20 @@ def main() -> int:
 
     holders = find_profile_instances(profile_dir)
     if holders:
-        log(f"[提示] profile 被 {len(holders)} 个浏览器进程占用（pid={holders[0][0]}）；"
-            "新 URL 会转给旧实例，若扩展是旧版请先关掉浏览器再跑")
+        # 同一 profile 上有旧实例时，`--load-extension` 只是把 URL 转给它 ⇒ 旧标签里上一场 autoPlan 可能还 active，
+        # 新标签再起一圈 ⇒ 两圈各持内存 state、同时写 jobbotAutoState（results 抖动、q 乱跳、白问两遍模型）。
+        # 本工具专用 profile，直接按 PID 关掉旧浏览器再起干净的单一实例（登录态在 profile 里，不清）。
+        log(f"[清场] profile 被 {len(holders)} 个旧浏览器进程占用，先关闭：{[h[0] for h in holders]}")
+        for pid, _started, _comm in holders:
+            try:
+                os.kill(pid, 15)
+            except OSError:
+                pass
+        for _ in range(20):
+            if not find_profile_instances(profile_dir):
+                break
+            time.sleep(0.5)
+        log("旧浏览器已关闭（登录态保留在 profile），起新实例")
 
     start_bridge(args.port)
     if not args.no_watchdog:

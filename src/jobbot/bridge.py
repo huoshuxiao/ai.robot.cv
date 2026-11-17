@@ -132,6 +132,38 @@ def ledger_duplicate(cfg: Config, job: Job, logger: Any = None) -> tuple[bool, s
         return False, "", str(exc)[:200]
 
 
+def _score_from_cache(job_id: str) -> int | None:
+    """扩展发 `/mark_sent` 时不带分数（11-11 起日报「分数」列全 0）；先在本场结果缓存里按 job_id 找回。"""
+    for result in reversed(list(_RESULT_CACHE.values())):
+        if result.get("job_id") == job_id:
+            try:
+                return int(result.get("score"))
+            except (TypeError, ValueError):
+                continue
+    return None
+
+
+def _score_from_verdicts(cfg: Config, job_id: str) -> int | None:
+    """缓存被挤掉或桥刚重启时，退到 `verdicts.jsonl` 倒着找同一 job_id 的最后一枚数字分数。"""
+    try:
+        lines = Path(cfg.storage.verdicts).read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return None
+    for line in reversed(lines):
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict) and row.get("job_id") == job_id:
+            try:
+                return int(row.get("score"))
+            except (TypeError, ValueError):
+                continue
+    return None
+
+
 def make_mark_sent(cfg: Config, payload: dict[str, Any], logger=None) -> dict[str, Any]:
     """发送成功后的**当场补账**（2026-11-05 裁的「乙」）。
 
@@ -154,9 +186,16 @@ def make_mark_sent(cfg: Config, payload: dict[str, Any], logger=None) -> dict[st
     try:
         store = Storage(cfg.storage.db)
         # `mark_sent` 是 UPDATE，行不存在就静默写不进去 ⇒ 先确保有这一行（`record_planned` 走 upsert）
+        score = payload.get("score")
+        try:
+            score_int = int(score) if score not in (None, "") else 0
+        except (TypeError, ValueError):
+            score_int = 0
+        if score_int <= 0:
+            score_int = _score_from_cache(job.job_id) or _score_from_verdicts(cfg, job.job_id) or 0
         store.record_planned(
             job,
-            score=int(payload.get("score") or 0),
+            score=score_int,
             greeting=str(payload.get("greeting") or ""),
             run_id=str(payload.get("run") or "extension"),
             # 台账里的地区只用扩展真传的那一枚；`job.location` 在没传时是评分兜底的「大连」，
