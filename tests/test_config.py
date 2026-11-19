@@ -1,0 +1,360 @@
+from __future__ import annotations
+
+import re
+
+import pytest
+import yaml
+
+from jobbot.config import ConfigError, load_config, load_profile
+
+
+def _goal_section(text: str, heading: str) -> str:
+    """取目标文档里某一节的正文。
+
+    `AGENTS.md` 把「地区／数量」降到了 `###` 三级（上一版目标文档是 `##` 二级），
+    切标题必须同时认 `##` 和 `###`——只按 `\n## ` 切会把后面几个 `###` 小节一起吃进来，
+    于是城市集合里混进 `BOSS`、`3` 这种噪声，`⊆` 断言会绿着变松（等于没守）。
+    """
+    body = re.split(r"\n#{2,3} ", text.split(heading, 1)[1], maxsplit=1)[0]
+    return re.sub(r"<!--.*?-->", "", body, flags=re.S)
+
+
+def test_goal_alignment(cfg, profile):
+    goal = (cfg.root / "AGENTS.md").read_text(encoding="utf-8")
+    goal_cities = {
+        match.group(1).strip()
+        for match in re.finditer(r"^-\s*(\S+)\s*$", _goal_section(goal, "### 地区"), re.M)
+    }
+    goal_limit = int(
+        re.search(r"^-\s*(\d+)\s*$", _goal_section(goal, "### 发送简历的数量"), re.M).group(1)
+    )
+    assert goal_cities
+
+    pc = cfg.platform("boss")
+    assert pc.enabled
+    # 当前配置按 CHANGELOG 为平台验证临时收窄为「只大连 + 数量 1」；
+    # 这里守住的是不越过 AGENTS.md，而不是强求每次都与全量目标逐字相同。
+    assert {city.name for city in pc.search_cities} <= goal_cities
+    assert 0 < pc.limit_per_run <= goal_limit
+    assert 0 < pc.limit_per_day <= goal_limit
+    assert cfg.defaults.dedupe_window_days == 7
+    assert profile.name == "孙文昆"
+    assert profile.years_experience == 21
+    assert profile.expected_salary_k == (13, 26)
+
+
+def test_single_city_backward_compat(project):
+    path = project / "config" / "config.yaml"
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data["platforms"]["boss"].pop("cities", None)
+    data["platforms"]["boss"]["city"] = "大连"
+    data["platforms"]["boss"]["city_code"] = "101070200"
+    path.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    cfg = load_config(path)
+    pc = cfg.platform("boss")
+    assert [(c.name, c.code) for c in pc.search_cities] == [("大连", "101070200")]
+
+
+def test_reject_empty_cities(mutate_cfg):
+    with pytest.raises(ConfigError, match="cities"):
+        mutate_cfg(lambda d: d["platforms"]["boss"].__setitem__("cities", []))
+
+
+def test_ai_ships_only_local_provider(cfg):
+    ai = cfg.ai
+    assert ai.enabled
+    assert ai.provider == "local"
+    assert ai.fallback is None
+    # 第二十二批：其余模型整段注释，生效配置里只剩 local（qwen2.5:7b）一个 provider。
+    assert set(ai.providers) == {"local"}
+    local = ai.providers["local"]
+    assert local.enabled is True
+    assert local.type == "ollama"
+    assert local.model == "qwen2.5:7b"
+    assert local.base_url == "http://127.0.0.1:11434"
+    assert local.thinking_budget == 0
+    assert local.num_ctx == 6144
+    assert local.timeout_seconds == 300
+    assert ai.scoring_provider is None
+    assert ai.scoring_provider_name == "local"
+    assert ai.use_for_scoring is True
+    assert ai.max_greeting_chars == 120 and ai.min_greeting_chars == 30
+    assert local.score_prompt == "" and local.greeting_prompt == ""
+    # 精排与招呼统一一个模型：deepseek 不允许出现在生效配置里（只允许留在注释里）。
+    assert not [p for p in ai.providers.values() if p.enabled and "deepseek" in p.model]
+    assert ai.provider == ai.scoring_provider_name
+    assert ai.provider_config("local") is local
+
+
+def test_commented_providers_parse_when_put_back(mutate_cfg):
+    """注释只是从生效配置里撤下；解析器仍要能按老合同读回 online 与带专用提示词的第二个 provider。"""
+
+    def mutate(data):
+        data["ai"]["providers"]["online"] = {
+            "enabled": False,
+            "type": "openai",
+            "base_url": "https://api.openai.com/v1",
+            "model": "gpt-4o-mini",
+            "api_key_env": "OPENAI_API_KEY",
+            "timeout_seconds": 60,
+        }
+        data["ai"]["providers"]["local_fast"] = {
+            "enabled": False,
+            "type": "ollama",
+            "model": "qwen3.5:9b",
+            "score_prompt": "打分标尺示例：fit=95",
+            "greeting_prompt": "只写两句话，第一句以「我是孙文昆，」开头",
+        }
+
+    cfg = mutate_cfg(mutate)
+    assert cfg.ai.provider == "local"
+    online = cfg.ai.providers["online"]
+    assert online.enabled is False
+    assert online.type == "openai"
+    assert online.api_key_env == "OPENAI_API_KEY"
+    fast = cfg.ai.providers["local_fast"]
+    assert fast.enabled is False and fast.model == "qwen3.5:9b"
+    assert "打分标尺示例" in fast.score_prompt and "我是孙文昆，" in fast.greeting_prompt
+
+
+def test_search_salary_floor_k_shipped(cfg):
+    assert cfg.search.salary_range_k == (13, 26)
+    assert cfg.search.salary_floor_k == 12
+
+
+def test_search_salary_floor_k_absent_keeps_old_behaviour(project):
+    path = project / "config" / "config.yaml"
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data["search"].pop("salary_floor_k", None)
+    path.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    assert load_config(path).search.salary_floor_k is None
+
+
+def test_reject_salary_floor_below_one(mutate_cfg):
+    with pytest.raises(ConfigError, match="salary_floor_k"):
+        mutate_cfg(lambda d: d["search"].__setitem__("salary_floor_k", 0))
+
+
+def test_ai_defaults_when_flags_omitted(project):
+    path = project / "config" / "config.yaml"
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data["ai"].pop("provider", None)
+    data["ai"].pop("fallback", None)
+    data["ai"]["providers"]["local"].pop("enabled", None)
+    path.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    cfg = load_config(path)
+    assert cfg.ai.provider == "local"
+    assert cfg.ai.fallback is None
+    assert cfg.ai.providers["local"].enabled is True
+
+
+ONLINE_BLOCK = {
+    "enabled": False,
+    "type": "openai",
+    "base_url": "https://api.openai.com/v1",
+    "model": "gpt-4o-mini",
+    "api_key_env": "OPENAI_API_KEY",
+    "timeout_seconds": 60,
+}
+
+
+def test_reject_fallback_to_disabled_provider(mutate_cfg):
+    def mutate(data):
+        data["ai"]["providers"]["online"] = dict(ONLINE_BLOCK)
+        data["ai"]["fallback"] = "online"
+
+    with pytest.raises(ConfigError, match="fallback"):
+        mutate_cfg(mutate)
+
+
+def test_reject_unknown_ai_provider(mutate_cfg):
+    with pytest.raises(ConfigError, match="provider"):
+        mutate_cfg(lambda d: d["ai"].__setitem__("provider", "nope"))
+
+
+def test_reject_unknown_ai_fallback(mutate_cfg):
+    with pytest.raises(ConfigError, match="fallback"):
+        mutate_cfg(lambda d: d["ai"].__setitem__("fallback", "nope"))
+
+
+def test_reject_online_provider_without_key_env(mutate_cfg):
+    def mutate(data):
+        data["ai"]["providers"]["online"] = dict(ONLINE_BLOCK, api_key_env="")
+
+    with pytest.raises(ConfigError, match="api_key_env"):
+        mutate_cfg(mutate)
+
+
+def test_reject_bad_ai_provider_type(mutate_cfg):
+    def mutate(data):
+        data["ai"]["providers"]["local"]["type"] = "foo"
+
+    with pytest.raises(ConfigError, match="type"):
+        mutate_cfg(mutate)
+
+
+def test_legacy_flat_ai_config_still_loads(project):
+    path = project / "config" / "config.yaml"
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data["ai"] = {
+        "enabled": True,
+        "base_url": "https://legacy.test/v1",
+        "model": "legacy-model",
+        "api_key_env": "LEGACY_KEY",
+        "timeout_seconds": 12,
+    }
+    path.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    cfg = load_config(path)
+    provider = cfg.ai.providers["online"]
+    assert cfg.ai.provider == "online"
+    assert provider.enabled is True
+    assert provider.model == "legacy-model"
+    assert provider.base_url == "https://legacy.test/v1"
+    assert provider.api_key_env == "LEGACY_KEY"
+    assert provider.timeout_seconds == 12
+
+
+def test_relative_paths_resolve_against_project_root(tmp_cfg, project):
+    assert tmp_cfg.storage.db == (project / "data" / "jobbot.sqlite3").resolve()
+    assert tmp_cfg.platform("boss").selectors == (
+        project / "config" / "selectors.boss.yaml"
+    ).resolve()
+
+
+def test_reject_zero_run_limit(mutate_cfg):
+    with pytest.raises(ConfigError, match="limit_per_run"):
+        mutate_cfg(lambda d: d["platforms"]["boss"].__setitem__("limit_per_run", 0))
+
+
+def test_reject_unimplemented_platform(mutate_cfg):
+    def mutate(data):
+        data["platforms"]["51job"] = {"enabled": True, "city": "大连", "city_code": "1"}
+
+    with pytest.raises(ConfigError, match="尚未实现"):
+        mutate_cfg(mutate)
+
+
+def test_disabled_reserved_platform_is_allowed(mutate_cfg):
+    def mutate(data):
+        data["platforms"]["51job"] = {"enabled": False, "city": "大连", "city_code": "1"}
+
+    cfg = mutate_cfg(mutate)
+    assert "51job" in cfg.platforms
+    assert not cfg.platforms["51job"].enabled
+
+
+def test_reject_empty_keywords(mutate_cfg):
+    with pytest.raises(ConfigError, match="keywords"):
+        mutate_cfg(lambda d: d["search"].__setitem__("keywords", []))
+
+
+def test_reject_interval_order(mutate_cfg):
+    def mutate(data):
+        data["defaults"]["min_interval_seconds"] = 60
+        data["defaults"]["max_interval_seconds"] = 10
+
+    with pytest.raises(ConfigError, match="min_interval_seconds"):
+        mutate_cfg(mutate)
+
+
+def test_reject_score_above_100(mutate_cfg):
+    with pytest.raises(ConfigError, match="min_score"):
+        mutate_cfg(lambda d: d["defaults"].__setitem__("min_score", 101))
+
+
+def test_reject_enabled_platform_without_city(mutate_cfg):
+    def mutate(data):
+        boss = data["platforms"]["boss"]
+        boss.pop("cities", None)
+        boss["city"] = ""
+        boss["city_code"] = ""
+
+    with pytest.raises(ConfigError, match="city"):
+        mutate_cfg(mutate)
+
+
+def test_profile_requires_core_skills(project, tmp_cfg):
+    path = project / "config" / "profile.yaml"
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data["skills"]["core"] = []
+    path.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    with pytest.raises(ConfigError, match="skills.core"):
+        load_profile(tmp_cfg.profile_path)
+
+
+def test_profile_supplement_is_loaded(profile):
+    assert profile.education["note"] == "非全日制专科/本科，学信网可查，有毕业证无学位证"
+    assert any("日语 N3" in item for item in profile.raw["languages"])
+    assert any("英语" in item for item in profile.raw["languages"])
+
+
+def test_profile_weaknesses_is_loaded(profile):
+    assert len(profile.weaknesses) == 3
+    joined = "".join(profile.weaknesses)
+    for axis in ("年龄", "学历", "外语"):
+        assert axis in joined
+
+
+def test_weaknesses_match_the_supplement_doc(root, profile):
+    """assets/简历补充.md「## 劣势」每加一条，profile.weaknesses 必须同步加一条。"""
+    text = (root / "assets" / "简历补充.md").read_text(encoding="utf-8")
+    lines = text.splitlines()
+    start = next((i for i, line in enumerate(lines) if line.strip() == "## 劣势"), None)
+    bullets: list[str] = []
+    if start is not None:
+        for line in lines[start + 1 :]:
+            if line.startswith("## "):
+                break
+            if line.strip().startswith("- "):
+                bullets.append(line.strip())
+    assert len(bullets) == len(profile.weaknesses)
+
+
+def test_extension_profile_carries_the_same_weaknesses(root, profile):
+    """扩展里的 profile.js 是 YAML 的第二份副本，改档案不同步就报红。"""
+    js = (root / "extension" / "profile.js").read_text(encoding="utf-8")
+    assert "weaknesses:" in js
+    block = js.split("weaknesses:", 1)[1].split("]", 1)[0]
+    assert re.findall(r'"([^"]+)"', block) == list(profile.weaknesses)
+
+
+def test_missing_config_file(tmp_path):
+    with pytest.raises(ConfigError, match="不存在"):
+        load_config(tmp_path / "nope.yaml")
+
+
+def test_reject_greeting_floor_not_below_ceiling(mutate_cfg):
+    with pytest.raises(ConfigError, match="min_greeting_chars"):
+        mutate_cfg(lambda d: d["ai"].__setitem__("min_greeting_chars", 200))
+
+
+def test_plan_filters_come_from_yaml(cfg):
+    """这两条以前只写在扩展里、配置管不到；现在必须能从 YAML 读到。"""
+    assert cfg.search.exclude_title
+    assert cfg.search.title_keywords
+    assert "大模型" in cfg.search.exclude_title
+
+
+def test_plan_filter_defaults_match_the_extension(mutate_cfg, root):
+    """YAML 删掉这两条时回落值必须与扩展 autoPlan 的内置缺省逐字相同，否则 plan-url 与手点口径会分叉。"""
+    js = (root / "extension" / "content.js").read_text(encoding="utf-8")
+    js_exclude_title = js.split('jobbot_exclude_title") || "', 1)[1].split('"', 1)[0].split(",")
+    js_title_keywords = js.split('jobbot_title_keywords") || "', 1)[1].split('"', 1)[0].split(",")
+    cfg = mutate_cfg(
+        lambda d: (d["search"].pop("exclude_title", None), d["search"].pop("title_keywords", None))
+    )
+    assert list(cfg.search.exclude_title) == js_exclude_title
+    assert list(cfg.search.title_keywords) == js_title_keywords
+
+
+def test_exclude_keywords_in_jd_ships_and_parses(cfg):
+    """生产配置现读：工作地/身份那六个词进了正文匹配档，岗位/行业类词（销售、保险…）没有。"""
+    got = set(cfg.search.exclude_keywords_in_jd)
+    assert {"长期驻外", "驻日本", "赴日", "实习", "在校", "应届"} <= got
+    assert not ({"销售", "保险", "教育", "培训讲师", "房产中介"} & got)
+    assert got <= set(cfg.search.exclude_keywords)
+
+
+def test_exclude_keywords_in_jd_can_be_narrowed(mutate_cfg):
+    cfg = mutate_cfg(lambda d: d["search"].__setitem__("exclude_keywords_in_jd", ["长期驻外"]))
+    assert cfg.search.exclude_keywords_in_jd == ("长期驻外",)

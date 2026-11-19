@@ -44,12 +44,14 @@ skills:
     - 告警监控
     - Docker
     - AI Agent
+    - AI辅助编程
 
 # ---- 简介（给 AI 的整体画像，不进正文）----
 summary: >-
   21 年 Java 后端开发经验，长期服务金融与通信行业客户。擅长 Spring Cloud / Spring Boot
   微服务、数据库开发与性能优化、自动化与工具链建设，具备从需求分析、技术选型到上线部署的完整交付经验。
-  使用 Cursor AI Agent 完成系统移行，使用 Qoder AI Agent 进行个人项目开发。
+  有一定的项目管理经验，有敏捷交付经验。
+  熟悉AI Coding，使用 Cursor AI Agent 完成系统移行，使用 Qoder AI Agent 进行个人项目开发。
 
 # ---- 亮点（招呼语的主要素材；AI 按与本岗相关性自选，不强制全用）----
 highlights:

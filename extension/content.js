@@ -328,6 +328,47 @@
     return false;
   }
 
+  let 最后上限 = null;
+
+  async function recordInputLimit(input, greeting) {
+    // 第 55 号未查的那一格：BOSS 那个框到底允许多少字。以前只有桥侧 120／扩展侧 160 两枚自设的数，
+    // 平台自己的上限从没量过 ⇒ "把配置调大能不能写更长"这个问题只能靠猜。
+    // contenteditable 的框没有 maxLength 语义（属性/都是 -1/null），所以同时记"写前/写后"两字数：
+    // 若平台自己截，写后字数会小于写前字数——那才是真上限的证据。
+    // `input_limit_probed` 这枚键只有这一版（0.5.25）才会写：它没出现＝载入的还是旧扩展，不是"没出错"。
+    let 写后 = null;
+    try { 写后 = (text(input) || "").length; } catch (e) { 写后 = null; }
+    const 读数 = {
+      input_limit_probed: true,
+      extVersion: EXT_VERSION,
+      tag: (input.tagName || "").toLowerCase(),
+      editable: !!input.isContentEditable,
+      attr: input.getAttribute("maxlength"),
+      prop: (typeof input.maxLength === "number") ? input.maxLength : null,
+      写前字数: (greeting || "").length,
+      写后字数: 写后,
+      job_id: (location.href.match(/job_detail\/([^#?.]+)/) || [])[1] || "",
+      time: new Date().toISOString(),
+    };
+    try {
+      const 存 = await chrome.storage.local.get({ jobbotInputLimit: { 次数: 0, 形状: {} } });
+      const 累 = 存.jobbotInputLimit || { 次数: 0, 形状: {} };
+      累.次数 = (累.次数 || 0) + 1;
+      const 键 = JSON.stringify([读数.tag, 读数.editable, 读数.attr, 读数.prop, 读数.写后字数]);
+      累.形状[键] = (累.形状[键] || 0) + 1;
+      累.最近 = 读数;
+      await chrome.storage.local.set({ jobbotInputLimit: 累 });
+    } catch (e) {
+      // 这里的 log 只写面板 DOM（不落盘），所以这条失败在磁盘上是看不见的——
+      // 正因如此下面还写了第二个落点（发送记录里带 input_limit），两个都不出现才能断定"这段没被执行"。
+      最后上限 = 读数;
+      return 读数;
+    }
+    最后上限 = 读数;
+    log(`输入框上限 ${JSON.stringify(读数)}`);
+    return 读数;
+  }
+
   function fillInput(input, greeting) {
     input.focus();
     if (input.isContentEditable) {
@@ -360,6 +401,13 @@
     setStatus("填写招呼语…");
     fillInput(input, greeting);
     await sleep(700);
+    // 第 55 号未查的那格：等 700ms 之后再量"写后字数"，平台若自己截，这个数才会小于写前字数
+    try {
+      await recordInputLimit(input, greeting);
+    } catch (e) {
+      // 量不到不许把发送流程带崩：这枚读数是附带信息，不是发送的前提
+      最后上限 = { probe_error: String(e) };
+    }
     let sentByButton = false;
     const modal = qa(".dialog-wrap, .dialog-container").find(visible);
     if (modal) {
@@ -1431,6 +1479,9 @@
       status: recordStatus || (ok ? "sent" : "unconfirmed"),
       error: error || "",
       time: new Date().toISOString(),
+      // 第二个落点：发送记录本来就在写盘（0.5.25 已读到 5 条 sent），把上限读数搭在这里，
+      // 与 `jobbotInputLimit` 互为对照——两边都没有＝这段代码没被执行，只有一边有＝存储键被压实读不出
+      input_limit: 最后上限,
     });
     if (ok) {
       await addSentHistory(current.job);

@@ -3,7 +3,8 @@
 
 把分散的启动步骤整合成一个脚本：本地 AI 桥 → 存储看门狗 → 带扩展的浏览器 → auto_plan
 （搜索/评分/生成招呼语），可选 auto_send（合规后自动发送招呼）→ 收口对账 → **收尾两件**：
-刷新当天日报（`reports/`，重复跑＝覆写同一份；auto_plan/auto_send 那两条腿超时或报错时**也刷**，
+刷新这一场**真的动过那几天**的日报（`reports/`，重复跑＝覆写同一份；跨零点那场＝昨天＋今天都刷，
+  只刷 `date.today()` 会把夜里筛中的行留在昨天那份旧文件里；auto_plan/auto_send 那两条腿超时或报错时**也刷**，
   因为 `/mark_sent` 是当场落账的——腿没收住不等于没发出去）＋清理 ~/Downloads 的本工具产物。
 
 用法：
@@ -25,6 +26,7 @@ import subprocess
 import sys
 import time
 import urllib.request
+from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -101,6 +103,7 @@ def start_watchdog() -> None:
     log(f"起看门狗 → {logfile.name}")
     with open(logfile, "ab") as fh:
         subprocess.Popen([PY, "-u", str(script), "--interval", "2", "--keep", "240",
+                          "--keep-minutes", "180", "--max-mb", "8192",
                           "--max-minutes", "1440"], stdout=fh, stderr=fh,
                          cwd=str(ROOT), start_new_session=True)
 
@@ -193,41 +196,82 @@ def cleanup_downloads() -> None:
     log(f"收腿：已删除 {len(removed)} 个发送用文件（jobbot-*.json）：{'、'.join(removed) or '无'}")
 
 
-def refresh_report(cfg) -> None:
-    """收尾二：把当天的日报刷一遍（"全部"＋当天真出现过的那个平台各一份）。
+def refresh_report(cfg, start_day=None, start_dt=None) -> None:
+    """收尾二：把这一场**涉及的那些天**的日报各刷一遍（每天＝"全部"＋当天真出现过的那个平台各一份）。
+
+    为什么参数是"起场日"而不是只刷 `date.today()`：台账按
+    `substr(COALESCE(sent_at, created_at), 1, 10)` 归日 ⇒ **夜里落库、零点后收腿**的那几行归昨天，
+    只刷今天＝今天落一份"当天无记录"空壳、昨天那份停在上一场的旧内容。
+    11-18 00:13 那一场就是这么收的腿（`reports/jobbot-report-2026-11-18-all.md` 340 字节空壳、
+    11-17 那两份停在 10:50:00）；不过那一场**台账零新增**（发送腿没起、planned 行也不入库），
+    所以实际没漏掉任何一行——这一条修的是形状，不是当晚已发生的损失。
 
     为什么能连着跑多次：`write_daily_report` 是整文件覆写、不是追加 ⇒ 同一天里第 N 次跑只会把
     当天那几份刷新到最新台账，不会把行叠两遍、也不会越跑越多份文件。
     为什么不能因为它把整场失败：外发在这一步之前已经发生完了，日报只是把台账读出来排版；
     所以这里的异常只报一行并给出手动补的命令，不改退出码。
     """
-    from datetime import date
+    from datetime import date, datetime
 
     from jobbot.reporter import format_counts, refresh_daily_reports
     from jobbot.storage import Storage
 
-    try:
-        wrote = refresh_daily_reports(Storage(cfg.storage.db), cfg.storage.reports_dir, date.today())
-    except Exception as exc:
-        log(f"[日报没刷成] {type(exc).__name__}: {exc}"
-            "（不影响本场结论，手动补：.venv/bin/jobbot report）")
-        return
-    for idx, (path, counts) in enumerate(wrote):
-        档 = "全部" if idx == 0 else path.stem.split("-")[-1]
-        log(f"日报刷新（{档}）→ {path}｜{format_counts(counts)}")
+    今天 = date.today()
+    # 第 22 号（乙）：把「本场真的动过的那段时刻」传给日报，让"拦下原因分档"按时刻切而不是按自然日切。
+    # 同一枚窗口传给两天那两份报告都对：窗口内的行本来就分属这两天，各拿各自那一段，
+    # 不会再出现"今天那份里 60/134 条其实是昨天那场"（11-18 第一百五十三批量到的那格）。
+    窗 = None
+    if start_dt is not None:
+        窗 = (start_dt, datetime.now().astimezone())
+    for 那日 in sorted({start_day or 今天, 今天}):
+        try:
+            wrote = refresh_daily_reports(Storage(cfg.storage.db), cfg.storage.reports_dir,
+                                      那日, cfg.storage.verdicts, 窗, start_day)
+        except Exception as exc:
+            log(f"[日报没刷成] {那日}：{type(exc).__name__}: {exc}"
+                "（不影响本场结论，手动补：.venv/bin/jobbot report）")
+            continue
+        for idx, (path, counts) in enumerate(wrote):
+            档 = "全部" if idx == 0 else path.stem.split("-")[-1]
+            log(f"日报刷新（{档}）→ {path}｜{format_counts(counts)}")
+
+
+def 时长字样(秒: float) -> str:
+    """把秒数念成「几小时几分钟几秒」：跑一场两小时以上时，`0:02:00` 那种串会被读错。"""
+    秒 = int(round(max(0.0, float(秒))))
+    return f"{秒 // 3600} 小时 {(秒 % 3600) // 60} 分钟 {秒 % 60} 秒"
 
 
 def main() -> int:
+    """外壳只干一件事：给每场记下开始时刻、结束时刻、运行时长（11-18 用户点名要的三样）。
+
+    为什么放在外壳：`_跑` 有 5 条提前 return 的路（登录态缺失、profile 被占、收官失败、发送腿超时…），
+    在里面收尾要写 5 遍、漏一遍就没有结束时间；`finally` 只有一处。
+    """
+    起 = datetime.now().astimezone()
+    log(f"[时间] 开始 {起:%Y-%m-%d %H:%M:%S}（{起.tzname()}）")
+    try:
+        return _跑(起)
+    finally:
+        止 = datetime.now().astimezone()
+        秒 = (止 - 起).total_seconds()
+        log(f"[时间] 结束 {止:%Y-%m-%d %H:%M:%S}｜运行时长 {时长字样(秒)}（{秒:.1f} 秒）")
+
+
+def _跑(起场时刻) -> int:
     ap = argparse.ArgumentParser(description="一键启动自动化AI找工作（桥+看门狗+扩展浏览器+auto_plan/可选auto_send）")
     ap.add_argument("--config", default="config/config.yaml")
     ap.add_argument("--send", action="store_true", help="计划完成后自动发送招呼（外发！默认只计划不发送）")
     ap.add_argument("--limit", type=int, default=None, help="覆盖本次入选数量")
     ap.add_argument("--port", type=int, default=8765)
-    ap.add_argument("--timeout", type=int, default=5400, help="每条腿等收官秒数（默认5400=90分钟）")
+    ap.add_argument("--timeout", type=int, default=10800,
+                    help="每条腿等收官秒数（默认10800=180分钟；六城＋limit=10 实测一场计划腿用 104 分钟）")
     ap.add_argument("--no-watchdog", action="store_true", help="不起存储看门狗")
     ap.add_argument("--no-cleanup", action="store_true", help="跑完不清理 ~/Downloads 里的 jobbot 下载文件")
     ap.add_argument("--no-report", action="store_true", help="跑完不刷新当天日报（默认刷新，重复跑＝覆写同一份）")
     args = ap.parse_args()
+
+    起场日 = 起场时刻.date()  # 跨零点收尾按这一场真的动过哪几天来刷，见 refresh_report 的说明
 
     cfg = load_config(args.config)
     pc = cfg.platform("boss")
@@ -273,12 +317,12 @@ def main() -> int:
         # 腿起过了却没收官＝台账里可能已经有几条 `sent`（`/mark_sent` 是当场落账的），
         # 日报不能停在上一场：刷完再退，退出码照旧是 5。
         if not args.no_report:
-            refresh_report(cfg)
+            refresh_report(cfg, 起场日, 起场时刻)
         return 5
     if st.get("error"):
         log(f"[拒绝] auto_plan 出错：{st['error']}（详见存储 trace 的 error 条目）")
         if not args.no_report:
-            refresh_report(cfg)
+            refresh_report(cfg, 起场日, 起场时刻)
         return 5
     results = st.get("results") or []
     passed = [r for r in results if r.get("passed")]
@@ -298,12 +342,12 @@ def main() -> int:
             ss = wait_run("jobbotAutoSendState", run_id, args.timeout)
             if ss is None:
                 if not args.no_report:
-                    refresh_report(cfg)   # 发送腿超时＝可能已经发出去几条，日报更该刷
+                    refresh_report(cfg, 起场日, 起场时刻)   # 发送腿超时＝可能已经发出去几条，日报更该刷
                 return 5
             if ss.get("error"):
                 log(f"[拒绝] auto_send 出错：{ss['error']}")
                 if not args.no_report:
-                    refresh_report(cfg)
+                    refresh_report(cfg, 起场日, 起场时刻)
                 return 5
             recs = ss.get("records") or []
             sent = sum(1 for r in recs if r.get("status") == "sent")
@@ -319,7 +363,7 @@ def main() -> int:
             print("  " + line.strip(), flush=True)
     log(f"完成 run={run_id}（audit EXIT={proc.returncode}）")
     if not args.no_report:
-        refresh_report(cfg)
+        refresh_report(cfg, 起场日, 起场时刻)
     if not args.no_cleanup:
         cleanup_downloads()
     return 0

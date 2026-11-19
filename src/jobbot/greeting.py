@@ -21,6 +21,16 @@ _SENTENCE_ENDS = ("。", "！", "？", "；")
 _CLAUSE_ENDS = ("，", "、", ",", " ")
 
 
+def _归一(串) -> str:
+    """比技能词之前把空白抹掉：档案里写「AI 辅助编程」，JD 与模型写「AI辅助编程」。
+
+    第 24 号（#80）的真形状：用户把「AI 辅助编程」加进 `profile.yaml` 之后，带空格的档案词
+    与不带空格的正文**互相看不见**——原句「看到贵司要做AI辅助编程，我没做过这块，但在 Cursor AI Agent
+    上做过系统移行」照旧过闸（11-18 02:31 实测判矛盾=False）。这不是词表缺词，是比较器少了一步归一化。
+    """
+    return re.sub(r"\s+", "", str(串 or "")).casefold()
+
+
 # 末句腰斩的名单：只收「必须带补语/宾语才能成句」的双字单位。
 # 为什么不按单字判（在/到/于/和…）：同一枚单字既能挂残句（「错误率控制在。」）也能合法收尾
 # （「工作氛围自由自在。」「他的考虑很周到。」），按单字判会把好句子拦死；拦下的落点是回退模板，
@@ -84,6 +94,21 @@ class Greeting:
     # 而 11-06 生产重跑正卡在这上面：同一条岗连着 3 次「未包含任何简历技能」，却没有任何地方能看到那 3 句原文。
     reject_reason: str = ""
     reject_head: str = ""
+    # 「重问一次救回来」的那一次：首探为什么被拒、被拒的原文长什么样。
+    # 2026-11-17 现读：今天桥 stdout 有 12 次「带原因重问一次」，而流水里 `source=ai 且带 reject_reason`＝0 条
+    # ⇒ 这 12 次拒绝在磁盘上不存在，任何从流水算的回退率只是**模板最终率**（38.2%），不是守卫真实拒绝率（73.5%）。
+    # 不复用 `reject_reason`：那一格的语义是"最终回退模板的原因"，`audit_run` H3 与 `preflight` P9 都按它数；
+    # 混用会同时改掉两把尺的口径。这两格只在 `attempt > 0` 的成功分支里有值。
+    retried_reason: str = ""
+    retried_head: str = ""
+    # 第 28 号（戊）：这一稿被切除过几处"宾语含糊的自我否定"。0＝没动刀。
+    # 必须留痕而不是悄悄改：不留痕的话，"模板率为什么降了"和"句子为什么变短了"都答不出来。
+    self_negation: int = 0
+    # 第 6 号的直接度量：这一稿点到档案 AI 素材里的哪一枚（空＝没点到）。
+    # 以前只能间接看"缺 AI 项目"这一档的计数，那数的是守卫拦了多少，不是首探写没写。
+    ai_material: str = ""
+    # 该不该被算进那枚直接度量的分母：本岗 JD 是否涉 AI（与守卫触发共用同一把尺 `job_mentions_ai`）
+    job_asks_ai: bool = False
 
 
 def clean_greeting(text: str) -> str:
@@ -146,7 +171,7 @@ def validate_greeting(
     _sents = [s.strip() for s in re.split(r"[。！？；]", cleaned) if len(s.strip()) >= 6]
     if len(_sents) != len(set(_sents)):
         return False, cleaned, "整句重复（畸形）"
-    if not any(s.casefold() in cleaned.casefold() for s in profile.all_skills):
+    if not any(_归一(s) in _归一(cleaned) for s in profile.all_skills):
         return False, cleaned, "未包含任何简历技能"
     if len(cleaned) > max_chars:
         original = len(cleaned)
@@ -180,9 +205,15 @@ _AI_JOB_RE = re.compile(r"AI|Agent|人工智能|大模型|智能体|机器学习
 _AI_PROJ_RE = re.compile(r"cursor|qoder|ai\s*agent|系统移行|ai\s*项目", re.I)
 
 
-def _ai_project_missing(text: str, job: Job) -> bool:
+def job_mentions_ai(job: Job) -> bool:
+    """这岗是不是"涉 AI"——与 `_ai_project_missing` 共用这一把触发尺（同正则、同 800 字窗口），
+    免得"首探的提醒"与"判据的触发"两套口径，那种不一致最后都会变成"提醒了却没判／判了没提醒"。"""
     ctx = " ".join([job.title, *job.tags, (job.description or "")[:800]])
-    if not _AI_JOB_RE.search(ctx):
+    return bool(_AI_JOB_RE.search(ctx))
+
+
+def _ai_project_missing(text: str, job: Job) -> bool:
+    if not job_mentions_ai(job):
         return False
     return not _AI_PROJ_RE.search(text)
 
@@ -299,6 +330,133 @@ RETRY_RULES = (
     "④ 不要照抄上一稿。"
 )
 
+# 第 20 号＋第 123 批那条（#57）合成本档：上一稿**超窗**时不再"截完照发"也不再"直接判残稿"，
+# 而是带着剩余字数重问一次，明确索要一稿写进窗口里的。
+# 为什么不是"把残稿阈值放宽"：11-18 把 5 段被截断的稿子逐段喂回守卫链，5/5 判「未包含任何简历技能」
+# ——截掉的那半句正好是带技能的那半，放宽定义等于把没技能的半截话发出去（第一百五十二批）。
+RETRY_LENGTH = (
+    "\n【上一稿太长：{raw} 字，超过 {window} 字上限，机器截断后只剩 {kept} 字、把带技能那半句砍掉了】"
+    "请重写一稿，**全文控制在 {budget} 字以内**（不是写完再砍）："
+    "只保留一句「看到贵司要做…」＋一条档案亮点＋**一个档案技能原词**，其余删掉。"
+)
+
+# 第 25 号（丙）：重问按原因放行。跨 30 份桥日志实测 22 块重问只救回 6 块（27.3%），
+# 而且分档差到 0%——「自相矛盾」6 块 0 救回（模型改不掉那副句式）、「档案外数字」「缺 AI 项目」也几乎不救。
+# 每一次不救回的重问＝白烧 40-212 秒，且 B 档下这条岗最终仍然发不出去。
+# 所以白名单只留**实测能救回**的两档（跑题 4/8＝50%、未包含技能 1/1）＋本批新加的长度档
+# （它救回的是"内容"而不是"句式"，与截断同源，值得多等一次）。
+RETRY_WHITELIST = (
+    "复用了与本岗无关的数据库迁移亮点",   # 跑题：8 块重问救回 4
+    "未包含任何简历技能",                  # 1 块重问救回 1
+    "超长：",                              # 长度档：`_too_long_reason()` 生成的前缀，别用裸"超过"去匹配
+)
+
+
+def _too_long_reason(raw: int, window: int, kept: int) -> str:
+    """超窗那一格的固定措辞：既是给人看的拒绝原因，也是白名单认的那枚前缀（`超长：`）。"""
+    return f"超长：上一稿 {raw} 字＞窗口 {window} 字（机器截断后只剩 {kept} 字）"
+
+
+def should_retry(reason: str) -> bool:
+    """这一条拒绝理由值不值得再问一次模型。
+
+    不在白名单里的**不是"缺陷不严重"，而是"重问治不了它"**——
+    判据（守卫）一条都没放宽：同一句正文在被拦与被发出去之前，过的仍是那六道闸。
+    """
+    return any(k in str(reason or "") for k in RETRY_WHITELIST)
+
+
+# ---- 第 28 号（戊，11-19 用户点）：生成之后，确定性切除"宾语含糊的自我否定"那半句 ----
+# 为什么不选丁（放宽矛盾守卫）：放宽等于把「我没做过这块」原样发给招聘方。
+#   11-18 现读：当天**已发出**的 30 条招呼语里 5 条含这副句式、台账 210 行里 25 行含「没做过」⇒ 不是假想代价。
+# 为什么不选丙（只改提示词）：`PRE_RULES` 现在就在说"别对档案里有的技能说没做过"，11-18 那场 5/5 照样撞
+#   ⇒「提示词只降频、不定音」这条老规矩再一次成立。
+# 只切**宾语含糊**那一种（这块／这些／这类／这方面…）：宾语是档案里的具体技能时（「我没做过微服务」）
+#   那正是矛盾守卫要拦的东西，切掉等于把缺陷藏起来 ⇒ 那种句子照常拦、照常回退模板。
+_VAGUE_NOT_DONE = r"(?:这块儿|这块|那块|这部分|那些|这些|这类|那类|此块|这方面|那一块)"
+SELF_NEGATION_RE = re.compile(
+    r"我(?:并|也)?(?:没有|没)做过" + _VAGUE_NOT_DONE + r"\s*[，,、;；]?\s*(?:但\s*[是]?)?"
+)
+
+
+def strip_self_negation(text: str) -> tuple[str, int]:
+    """切掉宾语含糊的自我否定从句，返回（新正文，切了几处）。
+
+    切完补一次标点缝合（`，，`／开头逗号／句中小句号后跟逗号），免得留出一个断句。
+    **不动守卫**：矛盾档那条闸还在原处，只是这一副句式不再喂给它。
+    """
+    串 = str(text or "")
+    新, 数 = SELF_NEGATION_RE.subn("", 串)
+    if not 数:
+        return 串, 0
+    新 = re.sub(r"[，,]{2,}", "，", 新)
+    新 = re.sub(r"([。！？；])[，,]", r"\1", 新)
+    新 = re.sub(r"^[，,、]+", "", 新)
+    return 新.strip(), 数
+
+
+def ai_material_tokens(profile: Profile) -> tuple[str, ...]:
+    """档案里点名过的 **AI 工具**名（第 6 号直接度量的取词，不写死品牌名）。
+
+    只认「`X` AI Agent」这种搭配里的 `X`：11-19 档案现读
+    `使用 Cursor AI Agent 完成系统移行，使用 Qoder AI Agent 进行个人项目开发` ⇒ 拿到 `Cursor`、`Qoder`。
+    ⚠️ 第一版我写成"含 AI 的句子里所有 ASCII 词"，一把捞回 21 枚（Oracle／GCP／Docker／Naver 都进来了）
+    ——那会把"正文提了任何英文工具名"都算成点名素材，这枚度量就此恒真。
+    ⚠️ 第二版仍漏一枚：语料里带上了 `all_skills`，而技能表本身有一枚叫「AI Agent」，
+    于是 `…Docker AI Agent AI辅助编程` 这种拼接把 **Docker** 也当成工具名。⇒ 语料只取"叙述性文本"
+    （summary／写作风格／亮点／经历），技能表不进：技能名是打分用的词表，不是"我用过某工具"的素材。
+    """
+    全 = " ".join([profile.summary, profile.greeting_style, *profile.highlights,
+                   *[str(v) for e in profile.experiences for v in e.values()]])
+    词: list[str] = []
+    for m in re.finditer(r"([A-Za-z][A-Za-z0-9+#.\-]{2,})(?:\s+AI\s+Agent|的?\s*AI\s*编程)", 全):
+        if m.group(1) not in 词:
+            词.append(m.group(1))
+    return tuple(词)
+
+
+def ai_material_named(text: str, profile: Profile) -> str:
+    """这句话点到了档案里的哪一枚 AI 素材（没点到返回空串）。"""
+    串 = str(text or "").lower()
+    for 词 in ai_material_tokens(profile):
+        if 词.lower() in 串:
+            return 词
+    return ""
+
+
+
+def demands_profile_skills(job: Job, profile: Profile) -> list[str]:
+    """《职位描述》里"要做/要求/需要"的那件事，正好命中档案技能或经历锚点的，列出来。
+
+    用途只有一个：**首探之前**就把"别说没做过"这句话讲清楚。
+    11-17 现读（本场 --send，22:43-23:53）：11 条招呼语里 6 条最终回退模板，其中
+    「说『没做过』但 JD 要的正是档案里有的技能」占 **3 条**、白烧 1407 秒里的约 700 秒——
+    模型照着 `GREETING_SYSTEM` 那句例句的骨架写「看到贵司要做<域>，我没做过这块，但在 Java/Spring 上有经验」，
+    把 `<域>` 填成了档案里**就有**的东西。
+    这里不是改例句、也不是放宽守卫（例句教的是诚实、守卫拦的是自相矛盾，两者都不该为了少烧一次而削弱），
+    而是**按岗**提前把条件说明白：这个岗要的东西档案里就有 ⇒ 正文里别出现"没做过"。
+    """
+    文本 = " ".join([job.title or "", job.description or "", *job.tags])
+    特定 = [s for s in profile.all_skills if s not in _GENERIC_SKILLS_FOR_CONTRADICTION]
+    特定 += list(_EXPERIENCE_ANCHORS)
+    中: list[str] = []
+    for m in _JD_DEMAND_RE.finditer(文本):
+        段 = m.group(1).casefold()
+        for s in 特定:
+            if _归一(s) in _归一(段) and s not in 中:
+                中.append(s)
+    return 中
+
+
+_JD_DEMAND_RE = re.compile(r"(?:要做|要求|需要|负责)([^，。；]{1,24})")
+
+# 首探就带上：只说"这岗要的东西档案里就有 ⇒ 别写没做过"，不加新要求、不动例句、不放宽任何守卫
+PRE_RULES = (
+    "\n【本岗注意】《职位描述》要的「{terms}」在【候选人档案】里**都有对应经历**，"
+    "所以正文里不许出现「我没做过/没接触过/没有相关经验」这类说法——直接说你在这一块做过什么。"
+    "（只有档案里确实没有的领域才可以说没做过，那种时候要另起一句说明你在相邻侧能配合。）"
+)
+
 
 def _accepts_extra_rules(fn) -> bool:
     """夹具/旧客户端没有 extra_rules 参数时就不重问（保持既有行为）。"""
@@ -306,6 +464,18 @@ def _accepts_extra_rules(fn) -> bool:
         return "extra_rules" in inspect.signature(fn).parameters
     except (TypeError, ValueError):
         return False
+
+
+# 丙（11-18 用户点）：涉 AI 的岗，首探之前就把守卫要的那两条档案素材摆到台面上。
+# 11-17 那场 21 行拒绝里这一档占 9 行（最大单档），而 `config/profile.yaml` 第 46/62/115/116 行
+# 本来就写着 AI Agent、Cursor 移行、Qoder 个人项目——守卫要求的东西档案里有，
+# 以前只在**被拒之后**用 `RETRY_RULES` 说"你漏了 AI 项目"，首探一个字不提 ⇒ 白烧一次 200 秒。
+# 与第 6 号同一枚机制：只补信息，不放宽 `_ai_project_missing`（它照原样判）。
+PRE_AI = (
+    "\n【本岗注意】这个岗的《职位描述》提到 AI／大模型／智能体。【候选人档案】里**有**这两条真经历："
+    "用 Cursor AI Agent 完成系统移行、用 Qoder AI Agent 做个人项目开发。"
+    "把其中**一条**用原词写进正文（只写一条，别堆），其余篇幅留给本岗要的技术。"
+)
 
 
 def build_greeting(
@@ -318,15 +488,39 @@ def build_greeting(
     min_chars: int = 0,
 ) -> Greeting:
     rejected, why = "", ""
+    切数 = 0
+    素材 = ""
+    岗涉AI = False
     if ai_client is not None and getattr(ai_client, "enabled", False):
         can_retry = _accepts_extra_rules(getattr(ai_client, "write_greeting", None))
-        candidate = ai_client.write_greeting(job, match)
+        # 首探之前的按岗说明：第 6 号（别对档案里有的技能说"没做过"）＋丙（涉 AI 就点名档案那两条 AI 素材）
+        按岗说明: list[str] = []
+        要事 = demands_profile_skills(job, profile) if can_retry else []
+        if 要事:
+            按岗说明.append(PRE_RULES.format(terms="、".join(要事[:3])))
+        # 这一枚同时是第 6 号直接度量的分母：提醒用的是它，数"首探有没有点名档案 AI 素材"也用同一枚
+        岗涉AI = job_mentions_ai(job)
+        if can_retry and 岗涉AI:
+            按岗说明.append(PRE_AI)
+        if 按岗说明:
+            candidate = ai_client.write_greeting(job, match, extra_rules="".join(按岗说明))
+        else:
+            candidate = ai_client.write_greeting(job, match)
         attempt = 0
+        已切 = False
         while True:
             if not candidate:
                 rejected, why = "", "AI 返回空文本"
                 break
+            素材 = ai_material_named(candidate, profile) or 素材
+            原文长度 = len(clean_greeting(candidate))
             ok, cleaned, reason = validate_greeting(candidate, profile, job, max_chars, min_chars)
+            # 第 20 号／第 123 批那格（#57）：超窗不再"截完照发"，也不再"截剩一半就判残稿回退模板"。
+            # 放在其它守卫**之前**，因为它是"这一稿根本不该被采用"的那类——后面的六道闸吃的是截断后的文本，
+            # 而截断本身就会把带技能那半句砍掉（152 批实测 5/5），那时再查技能只会得到一句假结论。
+            if 原文长度 > max_chars:
+                ok = False
+                reason = _too_long_reason(原文长度, max_chars, len(cleaned))
             if ok and _unsupported_claim(cleaned, profile, job):
                 ok, reason = False, "第一人称职责主张没有档案依据（把 JD 职责/应聘公司写成自己的经历）"
             if ok and _contradictory_not_done(cleaned, profile):
@@ -350,18 +544,54 @@ def build_greeting(
             if ok:
                 # 判定"有没有被截"用同一条干净化后的长度比：截断分支若跑过，cleaned 一定比
                 # 只做过 clean_greeting 的候选短；不看这个就直接比原文长度，会把折空白误报成截断。
+                # `attempt > 0` ⇒ 这一句是**重问救回来的**：把首探被拒的原因与原文一起带走，
+                # 否则磁盘上只剩"这次成功了"，那 12 次拒绝就等于没发生过（第 59 号）。
                 return Greeting(cleaned, "ai", raw_chars=len(candidate),
-                                truncated=len(cleaned) < len(clean_greeting(candidate)))
+                                truncated=len(cleaned) < len(clean_greeting(candidate)),
+                                retried_reason=why if attempt else "",
+                                retried_head=rejected[:120] if attempt else "",
+                                self_negation=切数, ai_material=素材, job_asks_ai=岗涉AI)
+            # 第 28 号（戊，11-19 用户点）：被"自相矛盾"这一档判死的稿，先做一次**确定性切除**，再重走同一套闸。
+            # 为什么不选丁（放宽守卫）：放宽等于把「我没做过这块」发给招聘方——11-18 已发的 30 条里就有 5 条含它；
+            # 为什么不选乙（重问）：该档历史 0/6 救回，白烧 200 秒。
+            # 关键限制：**只在守卫已经判死之后才动刀**⇒ 原稿本来能过的（档案确实没有的领域）一个字都不改；
+            #           且只切一次（`已切`），免得切完仍被判死时来回打转。
+            if not 已切 and reason.startswith("说「没做过」"):
+                新稿, 本次 = strip_self_negation(candidate)
+                if 本次:
+                    已切 = True
+                    切数 += 本次
+                    if logger:
+                        logger.info("第 28 号 戊：切除宾语含糊的自我否定 %d 处（%d 字 → %d 字），重走同一套闸",
+                                    本次, len(candidate), len(新稿))
+                    candidate = 新稿
+                    continue
+            # 第 25 号（丙）：只有白名单里那三档才值得再问一次；不在名单里的**当场回退模板**，
+            # 日志与流水都要说出"为什么没重问"，否则下一次看的人只会看到一个 0 救回率。
+            能重问 = can_retry and attempt == 0 and should_retry(reason)
             if logger:
-                tail = "带原因重问一次" if can_retry and attempt == 0 else "回退模板"
-                logger.warning("AI 招呼语不可用（%s），%s", reason, tail)
+                if 能重问:
+                    尾 = "带原因重问一次"
+                elif can_retry and attempt == 0:
+                    尾 = "回退模板（该档重问实测救回≈0，不再白烧一次生成）"
+                else:
+                    尾 = "回退模板"
+                logger.warning("AI 招呼语不可用（%s），%s", reason, 尾)
             rejected, why = cleaned, reason
-            if not can_retry or attempt >= 1:
+            if not 能重问:
                 break
             attempt += 1
-            candidate = ai_client.write_greeting(job, match, extra_rules=RETRY_RULES.format(reason=reason))
+            if reason.startswith("超长："):
+                额外 = RETRY_LENGTH.format(
+                    raw=原文长度, window=max_chars, kept=len(cleaned),
+                    budget=max(min_chars, max_chars - 10),
+                )
+            else:
+                额外 = RETRY_RULES.format(reason=reason)
+            candidate = ai_client.write_greeting(job, match, extra_rules=额外)
     return Greeting(template_greeting(profile, job, match.matched_skills, max_chars), "template",
-                    reject_reason=why, reject_head=rejected[:120])
+                    reject_reason=why, reject_head=rejected[:120],
+                    self_negation=切数, ai_material=素材, job_asks_ai=岗涉AI)
 
 
 # ---- 甲补：JD 要的正是档案里有的具体技能，却写「没做过这块」＝自相矛盾 ----
@@ -380,8 +610,8 @@ def _contradictory_not_done(text: str, profile: Profile) -> bool:
     specific = [s for s in profile.all_skills if s not in _GENERIC_SKILLS_FOR_CONTRADICTION]
     specific += list(_EXPERIENCE_ANCHORS)
     for m in _CONTRADICT_RE.finditer(text):
-        seg = m.group(1).casefold()
-        if any(s.casefold() in seg for s in specific):
+        seg = _归一(m.group(1))
+        if any(_归一(s) in seg for s in specific):
             return True
     return False
 

@@ -578,7 +578,7 @@ def cmd_report(args, cfg: Config, profile: Profile) -> int:
     if platform:
         wrote = [write_daily_report(storage, cfg.storage.reports_dir, day, platform)]
     else:
-        wrote = refresh_daily_reports(storage, cfg.storage.reports_dir, day)
+        wrote = refresh_daily_reports(storage, cfg.storage.reports_dir, day, cfg.storage.verdicts)
     for path, counts in wrote:
         print(f"{day.isoformat()} 台账：{format_counts(counts)}")
         print(f"日报：{path}")
@@ -620,7 +620,8 @@ def cmd_backfill_area(args, cfg: Config, profile: Profile) -> int:
         for job_id, company, title in storage.missing_area_rows():
             print(f"    {company} / {title}（job_id={job_id}）", file=sys.stderr)
     if written:
-        for path, _counts in refresh_daily_reports(storage, cfg.storage.reports_dir, date.today()):
+        for path, _counts in refresh_daily_reports(
+                storage, cfg.storage.reports_dir, date.today(), cfg.storage.verdicts):
             print(f"日报刷新：{path}")
     return EXIT_OK
 

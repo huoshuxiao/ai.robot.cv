@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import sqlite3
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -14,6 +15,45 @@ from .greeting import build_greeting, tail_defect
 from .matcher import merge_ai_score, score_job
 from .models import Job
 from .storage import Storage, now_local
+
+# 《职位描述》尾部混进**列表页其它岗位**时留下的形状：`城市 职位名 薪资`（11-18 第一百三十一批查到）。
+# 定义只留这一份：`data/verify-20261104/jd_card_pollution_probe.py` 也 import 它，
+# 两处各写一遍必然漂移（今晚刚在排除词那两层看到同一个毛病）。
+CITY_CARD_RE = re.compile(
+    "(?:北京|上海|广州|深圳|杭州|大连|苏州|南京|成都|武汉|西安|天津|重庆|宁波|厦门|合肥|长沙|青岛)"
+    " [^，。；\\n]{2,30}? \\d{1,3}-\\d{1,3}K"
+)
+
+
+def card_scan(text: object) -> tuple[int, int | None]:
+    """返回（列表卡命中枚数, 第一枚的起点）；起点 None＝这段正文看不出被并过列表卡。
+
+    只报数、不改判定：第 12 号的截不截（甲／甲′）还没裁，先把度量落在**每一行**流水上，
+    这样"这一场有多少岗的分数可能来自隔壁岗"不必再去翻快照帧。
+    要求"城市＋一段职位名＋薪资"三段齐全才算卡片：本岗自己写「Base 深圳 20-30K」不算（11-18 实测 0 命中）。
+    """
+    串 = str(text or "")
+    中 = CITY_CARD_RE.findall(串)
+    首 = CITY_CARD_RE.search(串)
+    return len(中), (首.start() if 首 else None)
+
+
+# 第 12 号（甲′，11-18 第一百六十六批落生产）：**在桥入口**把正文截到第一枚列表卡之前，
+# 让规则评分、排除词、AI 精排、招呼语提示词吃到的都是同一份干净 JD——
+# 上一版只在喂排除词那一层收窄（`haystack`），于是"误杀救回来了、分数仍掺隔壁岗"，
+# 现场就是本场已投出去的两枚：`7f95767e` hits=34 首卡@531 score=76、`5b5090e7` hits=10 首卡@1572 score=68。
+# 下界 120 字的理由：本岗正文**自己开头**就可能写「城市 岗位 薪资」那种三段式，
+# 卡出现在前 120 字内时无法证明它是隔壁岗的 ⇒ 宁可不截（不截＝维持旧行为，截错＝把本岗要求砍掉）。
+CARD_TRIM_FROM = 120
+
+
+def clean_description(text: object) -> str:
+    """《职位描述》里属于本岗的那一段：第一枚列表卡（且出现在 120 字之后）之后的内容丢掉。"""
+    串 = str(text or "")
+    _, 首 = card_scan(串)
+    if 首 is None or 首 < CARD_TRIM_FROM:
+        return 串
+    return 串[:首].rstrip()
 
 
 def verdict_row(stage: str, job: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
@@ -34,6 +74,14 @@ def verdict_row(stage: str, job: dict[str, Any], result: dict[str, Any]) -> dict
         "source": result.get("source", ""),
         "error": result.get("error", ""),
     }
+    # 正文形状三格（第 12 号丙：只加度量，一条判定都不动）
+    卡数, 卡起点 = card_scan(job.get("description"))
+    row["desc_chars"] = len(str(job.get("description") or ""))
+    row["desc_card_hits"] = 卡数
+    row["desc_first_card"] = 卡起点
+    # 甲′落地后的配对量：喂给评分/排除词/AI 的其实是**这一格**的长度。
+    # 只留 `desc_chars`（原始）会让人以为"截了还数得到 2000 字"，两格并排才看得出截了多少。
+    row["desc_kept_chars"] = len(clean_description(job.get("description")))
     if result.get("greeting") is not None:
         row["greeting_chars"] = len(result.get("greeting") or "")
         # 天生 120 字与被砍到 120 字，在磁盘上原本长得一模一样：这里补上"模型写了多少"与"是否被截"。
@@ -55,6 +103,14 @@ def verdict_row(stage: str, job: dict[str, Any], result: dict[str, Any]) -> dict
         # 想知道「模型到底写成了什么」只能重跑一遍去赌同一句话（11-06 就是这么卡的）。
         row["greeting_reject_reason"] = str(result.get("reject_reason") or "")
         row["greeting_reject_head"] = str(result.get("reject_head") or "")[:120]
+        # 「这次成功了，但上一稿被拒过」那两格：没有它们，重问救回的拒绝在磁盘上等于没发生过
+        row["greeting_retried_reason"] = str(result.get("retried_reason") or "")
+        row["greeting_retried_head"] = str(result.get("retried_head") or "")[:120]
+        # 第 28 号（戊）留痕：切了几处。没有这格，"模板率降了"就分不清是模型变好还是我们改了句子。
+        row["greeting_self_negation"] = int(result.get("self_negation") or 0)
+        # 第 6 号的直接度量：分母＝`job_asks_ai`（与守卫触发同一把尺），分子＝这枚非空
+        row["job_asks_ai"] = bool(result.get("job_asks_ai"))
+        row["greeting_ai_material"] = str(result.get("ai_material") or "")
     if result.get("rule_score") is not None:
         row["rule_score"] = result.get("rule_score")
     if result.get("ai_fit") is not None:
@@ -100,7 +156,9 @@ def job_from_payload(payload: dict[str, Any]) -> Job:
         salary_raw=str(raw.get("salaryRaw") or "").strip(),
         location=str(raw.get("area") or "大连").strip(),
         url=str(raw.get("url") or "").strip(),
-        description=str(raw.get("description") or "").strip()[:2000],
+        # 第 12 号甲′：入口就截。评分/排除词/精排/提示词四条路吃同一份干净正文，
+        # "误杀救回、分数还掺隔壁岗"这种半拉子修法不会再出现（原始长度与命中数仍在流水上，见 `desc_*` 三格）。
+        description=clean_description(str(raw.get("description") or "").strip())[:2000],
         tags=[str(tag).strip() for tag in tags if str(tag).strip()],
     )
 
@@ -310,6 +368,41 @@ def make_ai_score(
     return base
 
 
+def _merged_score_for(cfg: Config, job_id: str) -> int | None:
+    """这一枚岗**过闸用的那枚分数**（合并分），供 `/ai_greeting` 把同一个数带进流水与台账。
+
+    第 21 号甲：以前 greeting 行存的是 `match.score`＝规则分，而 `_score_from_verdicts`
+    取的是"同一 job_id 最后一枚数字"＝正好取到那枚规则分 ⇒ 台账与日报显示 92、闸其实按 76 放行
+    （11-18 现场两枚：宾途 77/80、途游 76/92；7 枚里两侧都有，不是只写高）。
+    来源顺序：本场结果缓存里的 `ai_score` 结果 → 流水里最后一条该岗的 `ai_score` 行 → 拿不到就 None
+    （拿不到时调用方退回规则分，并**照样把规则分记在 `rule_score` 那一格**，两种数各留一处，不做平均）。
+    """
+    for result in reversed(list(_RESULT_CACHE.values())):
+        if result.get("job_id") == job_id and result.get("ai_applied"):
+            try:
+                return int(result.get("score"))
+            except (TypeError, ValueError):
+                continue
+    try:
+        行们 = Path(cfg.storage.verdicts).read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return None
+    for line in reversed(行们):
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if (isinstance(row, dict) and row.get("job_id") == job_id and row.get("stage") == "ai_score"
+                and row.get("ai_applied")):
+            try:
+                return int(row.get("score"))
+            except (TypeError, ValueError):
+                return None
+    return None
+
+
 def make_greeting(
     cfg: Config, profile: Profile, ai_client: AIClient, payload: dict[str, Any], logger=None
 ) -> dict[str, Any]:
@@ -326,6 +419,10 @@ def make_greeting(
         logger=logger,
         min_chars=cfg.ai.min_greeting_chars,
     )
+    # 第 21 号甲：流水/台账那枚「分数」改成与投递闸同底（合并分）；拿不到合并分才退回规则分。
+    # `passed` **不动**（它本来就不是发送闸读的那一枚），改的只是"报出去的那个数字是谁"。
+    合并分 = _merged_score_for(cfg, job.job_id)
+    报分 = match.score if 合并分 is None else 合并分
     return {
         "ok": greeting.source == "ai",
         "error": "" if greeting.source == "ai" else "AI 未生成，已回退模板",
@@ -336,9 +433,20 @@ def make_greeting(
         # 回退不是终点，是**下一次要改哪一句**的线索：把被作废的原文一并带出去，流水里才数得出形状
         "reject_reason": greeting.reject_reason,
         "reject_head": greeting.reject_head,
+        # 重问救回来的那一次：首探被拒的原因与原文（第 59 号盲区的那两格）
+        "retried_reason": greeting.retried_reason,
+        "retried_head": greeting.retried_head,
+        # 第 28 号（戊）：这一稿被切掉过几处宾语含糊的自我否定（0＝没动刀）——切了却不留痕，
+        # 事后就分不清"模板率降了"是模型变好还是我们改了句子。
+        "self_negation": greeting.self_negation,
+        # 第 6 号的直接度量：AI 稿点到档案里哪一枚 AI 素材（分母见 job_asks_ai）
+        "ai_material": greeting.ai_material,
+        "job_asks_ai": greeting.job_asks_ai,
         "job_id": job.job_id,
         "url": job.url,
-        "score": match.score,
+        # 第 21 号甲：这一格与闸同底（合并分），拿不到才退回规则分；规则分另存 `rule_score`，两枚数都在盘上。
+        "score": 报分,
+        "rule_score": match.rule_score,
         "min_score": cfg.defaults.min_score,
         "passed": match.passed(cfg.defaults.min_score),
         # 招呼语这一腿以前只带 `passed`，于是「分数不够」与「被硬闸拦下」在磁盘上是同一种形状——
