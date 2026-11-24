@@ -407,11 +407,11 @@ def test_zero_skill_overlap_with_jd_is_hard_blocked(profile, search):
     """2026-11-04 裁定「要。职位匹配，技能匹配」：JD 已到手却一条技能都不沾 ⇒ 硬拦，不进计划也不发送。
 
     夹具形状是算出来的，不是随手写的：`_skill_hits` 连标题一起扫，所以标题含 "Java/后端开发" 的岗
-    必然至少命中一枚技能、永远到不了这一档。要让它可达，标题必须「过方向词闸但不含简历技能词」，
-    这里用「运维开发工程师」（含 `开发工程师` ⇒ 标题 +15，无一枚技能）。
+    必然至少命中一枚技能、永远到不了这一档。要让它可达，标题必须「过配置方向词闸但不含简历技能词」，
+    这里用「服务端工程师」（命中配置里的 `服务端` ⇒ 标题 +15，无一枚技能）。
     """
     job = make_job(
-        title="运维开发工程师",
+        title="服务端工程师",
         tags=["3-5年", "本科"],
         description=(
             "负责业务系统的日常巡检与故障处置，编写运维脚本与值班手册，"
@@ -436,7 +436,7 @@ def test_zero_skill_overlap_without_jd_is_not_blocked(profile, search):
 
     不看正文就拦，详情面板没换过来的那一场会被整场清空（11-04 下午那场 `stale=8` 正是这个形状）。
     """
-    job = make_job(title="运维开发工程师", tags=["3-5年", "本科"], description="")
+    job = make_job(title="服务端工程师", tags=["3-5年", "本科"], description="")
     result = score_job(job, profile, search, "大连")
     assert result.skipped is False
     assert result.matched_skills == []
@@ -454,6 +454,31 @@ def test_off_direction_title_is_hard_blocked(profile, search):
     result = score_job(job, profile, search, "大连")
     assert result.skipped is True
     assert any("既不含目标方向词也不是工程师序列" in reason and "硬拦" in reason for reason in result.reasons)
+
+
+def test_title_direction_uses_configured_keywords(profile, search):
+    from dataclasses import replace
+
+    configured = replace(search, title_keywords=("Go",))
+    hit = score_job(make_job(title="Go工程师", tags=["Go"], description="负责 Go 服务开发。"),
+                    profile, configured, "大连")
+    assert any("配置方向「Go」" in reason for reason in hit.reasons)
+
+    old_hardcoded = score_job(make_job(title="Java开发", tags=["Java"], description="负责 Java 开发。"),
+                              profile, configured, "大连")
+    assert old_hardcoded.skipped is True
+    assert any("既不含目标方向词也不是工程师序列" in reason for reason in old_hardcoded.reasons)
+
+
+def test_salary_range_uses_search_config(profile, search):
+    from dataclasses import replace
+
+    configured = replace(search, salary_range_k=(30, 40), salary_floor_k=None,
+                         salary_floor_non_local_k=None)
+    result = score_job(make_job(title="Java开发", salary="20-29K"),
+                       profile, configured, "大连")
+    assert result.skipped is True
+    assert any("低于可接受下限 30K" in reason for reason in result.reasons)
 
 
 def test_engineer_series_title_is_not_blocked(profile, search):

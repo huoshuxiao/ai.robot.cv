@@ -60,7 +60,7 @@ def bridge_health(port: int) -> bool:
         return False
 
 
-def start_bridge(port: int) -> None:
+def start_bridge(port: int, config_path: str = "config/config.yaml") -> None:
     if bridge_health(port):
         log(f"桥已在 127.0.0.1:{port} 跑着，复用")
         return
@@ -68,7 +68,8 @@ def start_bridge(port: int) -> None:
     logfile = DATA / f"bridge-start-{time.strftime('%Y%m%d-%H%M%S')}.log"
     log(f"起桥 → {logfile.name}")
     with open(logfile, "ab") as fh:
-        subprocess.Popen([PY, "-u", "-m", "jobbot", "bridge", "--port", str(port)],
+        subprocess.Popen([PY, "-u", "-m", "jobbot", "--config", config_path,
+                          "bridge", "--port", str(port)],
                          stdout=fh, stderr=fh, cwd=str(ROOT), start_new_session=True)
     for _ in range(30):
         if bridge_health(port):
@@ -274,14 +275,14 @@ def _跑(起场时刻) -> int:
     起场日 = 起场时刻.date()  # 跨零点收尾按这一场真的动过哪几天来刷，见 refresh_report 的说明
 
     cfg = load_config(args.config)
-    pc = cfg.platform("boss")
+    pc = cfg.platform()
     profile_dir = pc.user_data_dir
     if profile_dir is None:
-        log("[拒绝] boss 平台缺少 user_data_dir 配置")
+        log(f"[拒绝] {pc.name} 平台缺少 user_data_dir 配置")
         return 2
     profile_dir = Path(profile_dir)
     if not _login_cookie_present(profile_dir):
-        log("[拒绝] 未检测到 BOSS 登录态，请先运行：.venv/bin/jobbot login")
+        log(f"[拒绝] 未检测到 {pc.name} 登录态，请先运行：.venv/bin/jobbot login")
         return 3
 
     holders = find_profile_instances(profile_dir)
@@ -301,13 +302,13 @@ def _跑(起场时刻) -> int:
             time.sleep(0.5)
         log("旧浏览器已关闭（登录态保留在 profile），起新实例")
 
-    start_bridge(args.port)
+    start_bridge(args.port, args.config)
     if not args.no_watchdog:
         start_watchdog()
 
-    run_id = f"boss{int(time.time())}"
-    plan_url = build_plan_url(cfg, "boss", run_id, limit=args.limit)
-    log(f"run={run_id}｜城市={','.join(c.name for c in pc.search_cities)}｜"
+    run_id = f"{pc.name}{int(time.time())}"
+    plan_url = build_plan_url(cfg, pc.name, run_id, limit=args.limit, bridge_port=args.port)
+    log(f"run={run_id}｜平台={pc.name}｜城市={','.join(c.name for c in pc.search_cities)}｜"
         f"limit={args.limit if args.limit is not None else pc.limit_per_run}")
     log("开浏览器跑 auto_plan（搜索→评分→招呼语，不外发）")
     launch_browser(plan_url, profile_dir)

@@ -347,9 +347,10 @@ def score_job(job: Job, profile: Profile, search: SearchConfig, city: str) -> Ma
         risks.append("没拿到本岗位 JD，判不了技能重合度（这一条没进硬闸，按卡片信息放行）")
 
     title_lower = job.title.casefold()
-    if any(k in title_lower for k in ("java", "后端", "服务端", "开发工程师")):
+    title_hits = [k for k in search.title_keywords if k.casefold() in title_lower]
+    if title_hits:
         score += 15
-        reasons.append("岗位标题匹配 Java 后端方向（+15）")
+        reasons.append(f"岗位标题匹配配置方向「{'、'.join(title_hits)}」（+15）")
     elif "工程师" in title_lower:
         score += 8
         reasons.append("岗位为工程师序列（+8）")
@@ -363,7 +364,7 @@ def score_job(job: Job, profile: Profile, search: SearchConfig, city: str) -> Ma
         risks.append("标题偏管理/架构，可能要求更高或偏管理职责")
 
     salary = parse_salary(job.salary)
-    want_low, want_high = profile.expected_salary_k
+    want_low, want_high = search.salary_range_k
     if salary is None:
         score += 5
         if salary_is_obfuscated(job.salary):

@@ -1,9 +1,15 @@
 importScripts("profile.js");
 
-const BRIDGE_URL = "http://127.0.0.1:8765/ai_greeting";
-const SCORE_URL = "http://127.0.0.1:8765/score";
-const AI_SCORE_URL = "http://127.0.0.1:8765/ai_score";
-const MARK_SENT_URL = "http://127.0.0.1:8765/mark_sent";
+const DEFAULT_BRIDGE_PORT = 8765;
+
+// BEGIN bridgeUrl
+async function bridgeUrl(path) {
+  const stored = await chrome.storage.local.get("jobbotBridgePort");
+  const port = Number(stored.jobbotBridgePort);
+  const selected = Number.isInteger(port) && port >= 1 && port <= 65535 ? port : DEFAULT_BRIDGE_PORT;
+  return `http://127.0.0.1:${selected}${path}`;
+}
+// END bridgeUrl
 
 async function markSent(body) {
   // 补账用的：消息已经在 BOSS 发出去了才走这里，所以任何失败都不许冒回发送流程——
@@ -11,7 +17,7 @@ async function markSent(body) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 15000);
   try {
-    const response = await fetch(MARK_SENT_URL, {
+    const response = await fetch(await bridgeUrl("/mark_sent"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       signal: controller.signal,
@@ -30,7 +36,7 @@ async function scoreJob(job) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 30000);
   try {
-    const response = await fetch(SCORE_URL, {
+    const response = await fetch(await bridgeUrl("/score"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       signal: controller.signal,
@@ -50,7 +56,7 @@ async function aiScore(job) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 2060000);
   try {
-    const response = await fetch(AI_SCORE_URL, {
+    const response = await fetch(await bridgeUrl("/ai_score"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       signal: controller.signal,
@@ -70,7 +76,7 @@ async function aiGreeting(job) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 2060000);
   try {
-    const response = await fetch(BRIDGE_URL, {
+    const response = await fetch(await bridgeUrl("/ai_greeting"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       signal: controller.signal,

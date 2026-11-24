@@ -211,15 +211,20 @@ def test_plan_url_carries_every_config_value(tmp_cfg, capsys):
     assert params["jobbot_exclude_title"] == ",".join(tmp_cfg.search.exclude_title)
     assert params["jobbot_title_keywords"] == ",".join(tmp_cfg.search.title_keywords)
     assert params["jobbot_dedupe_days"] == str(tmp_cfg.defaults.dedupe_window_days)
+    assert params["jobbot_min_interval_seconds"] == str(tmp_cfg.defaults.min_interval_seconds)
+    assert params["jobbot_max_interval_seconds"] == str(tmp_cfg.defaults.max_interval_seconds)
+    assert params["jobbot_bridge_port"] == "8765"
 
 
 def test_plan_url_overrides_and_limit(tmp_cfg, capsys):
     code, out, err = run_cli(
-        capsys, "--config", str(tmp_cfg.path), "plan-url", "--run", "v1", "--limit", "1"
+        capsys, "--config", str(tmp_cfg.path), "plan-url", "--run", "v1", "--limit", "1",
+        "--port", "9876"
     )
     assert code == 0, err
     params = _plan_hash_params(out.strip().splitlines()[-1])
     assert params["jobbot_limit"] == "1"
+    assert params["jobbot_bridge_port"] == "9876"
     assert params["jobbot_cities"] != ""          # 不是扩展内置缺省，而是配置里的城市全量
 
 
@@ -244,5 +249,8 @@ def test_plan_url_explain_names_the_config_source(tmp_cfg, capsys):
         "search.exclude_title",
         "search.title_keywords",
         "defaults.dedupe_window_days",
+        "defaults.min_interval_seconds",
+        "defaults.max_interval_seconds",
+        "--port",
     ):
         assert token in err

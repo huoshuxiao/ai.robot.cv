@@ -4,6 +4,24 @@
 > 口径标签：**[平台实跑]** = 在 BOSS 站内真跑；**[本机实跑]** = 只到本机 / 离线夹具 / 本地模型，没有上平台。
 > 搬家记录：README.md 第 9 节「验证状态」的条目原样移到本文件末尾「验证状态（自 README.md 第 9 节搬入）」一节，字句未改（仅一处方向措辞修正，见 2026-11-02 条目）。
 
+## 2026-11-24 扩展配置接线审计（平台实跑完成）
+
+- 按更新后的 `AGENTS.md` 逐项核对 YAML → Python/桥 → 扩展 `auto_plan/auto_send`，修复四处配置旁路：发送间隔未进扩展、扩展重复硬编码“应届/在校”、扩展再截 160 字覆盖 `max_greeting_chars`、一键脚本起桥未传 `--config`。
+- `build_plan_url` 新增 `jobbot_min_interval_seconds / jobbot_max_interval_seconds`；计划与发送状态保存配置值，发送下一条前按区间随机等待，替代固定 800ms。旧状态缺配置时按 0 秒，不偷偷恢复旧硬编码。
+- 扩展删除重复的“应届/在校”标签闸，统一由 YAML `exclude_keywords` 经 URL 传入；招呼语不再二次截断，完全采用桥按 `max_greeting_chars` 校验后的正文。
+- `start_jobbot.start_bridge(port, config_path)` 启动桥时传入入口 `--config`，避免计划 URL 与桥读取不同配置。
+- 一键入口平台名改取 `cfg.platform()` 返回的启用平台，run ID 与计划 URL 不再写死 BOSS；新增合成平台回归，证明入口不传平台名且能转发自定义端口。
+- `--port` 经计划 URL 的 `jobbot_bridge_port` 写入扩展存储，后台四类桥请求统一按该端口拼 URL；旧状态或越界端口仍回默认 8765，不把固定端口冒充配置生效。
+- matcher 的目标方向词改读 `search.title_keywords`，薪资期望改读 `search.salary_range_k`，不再硬编码 Java/后端/服务端或绕过搜索薪资配置；原“工程师序列”仍作为结构类别保留。
+- 智联招聘仍未实现适配器与扩展入口，配置解析继续显式拒绝启用未实现平台，不用硬编码 BOSS 冒充多平台支持；`limit_per_day` 仍只服务独立 CLI/模拟器，不重新接入已取消每日余额截断的 `start_jobbot` 入口。
+- 扩展版本升 `0.5.32`。最终全量 `pytest` 退出码 0，收集数 **394**；扩展发送间隔/端口/同run续跑/去重尺子正对照 19 格全绿，负对照同时摘掉端口臂、续跑臂与缺字段闸后判红 3 格、三臂自证均成立且 EXIT=1；`ruff`、`node --check`、`git diff --check` 通过。
+- 新增同 run 后台唤醒竞态续跑：只有错误原文为 `Could not establish connection. Receiving end does not exist.` 且 run ID 相同才恢复 `active=true` 并清错；正常收工计划与其他错误不自动续跑。0.5.31 首跑命中该竞态且未调用模型，0.5.32 二次加载后从原 pending 岗位继续。
+- 平台 run `boss1795533921` 于 23:25:21 启动，23:39:06 已记录该岗 AI 精排成功，但未进入招呼语或发送。23:36:25 Chromium scope 先结束；23:40:18 systemd-logind 记录 `System is powering down`，23:41:57 完成关机，23:42:50 系统重启。关机窗口未检到 OOM、过热或内核看门狗记录；Chromium 先退出的具体原因未证。台账该场 `run_rows=0`，`sent=345 / skipped=1`，未发生外发。
+- 2026-11-25 00:09:47（CST）按用户命令执行 `.venv/bin/python start_jobbot.py --send`，run `boss1795536588`、`limit=10`、十城、扩展 `0.5.31`。首跑命中后台唤醒竞态，未调用模型即以 EXIT=5 退出；升级 `0.5.32` 后同 run 从 pending 续跑，并在清掉重复计划标签页后保持单实例。
+- **[平台实跑]** `auto_plan` 30 个搜索组合全部跑完后收官：`results=4 / passed=4 / handled=299 / skipped=291 / queueIndex=30`。未凑满 10 条是队列耗尽，不是每日额度或每轮上限截断。四条分别为：深圳某大型生活服务(O2O)公司 / JAVA开发（商品陈列）65；萱子饰品 / Java工程师 79；GatherOne / java-后端开发工程师 83；智奇胜软件 / 高级Java开发工程师 82；招呼语长度 85/54/48/90 字，均 `source=ai`。
+- **[平台实跑]** `auto_send` 收官 `records=4 / sent=4`，扩展 `0.5.32`。四次发送前 `/score` 均 `passed=True / dup=False`，随后才有 `/mark_sent`；台账 `sent` 从 345 增至 349，`skipped=1`，本场 4 行全 `sent`。四条同公司同职位 7 日内 `sent` 计数均为 1，境外硬闸均返回无。
+- 日报 `jobbot-report-2026-11-25-all.md` 与 `-boss.md` 均显示已投递 4；`audit_run` EXIT=0，I 补账缺口 0。另跑逐岗完成审计 20 格全绿（配置、版本、长度、台账、发送前复查、7 日去重、境外、日报）。证据 sha256：桥日志 `451ba334…a50429`、全部日报 `4304ada0…553c6b`、BOSS 日报 `bfe92fa4…dbe`、台账 `5d1e05f2…039a`。未提交、未 push。
+
 ## 2026-11-24 only-2 修复（平台实跑完成）
 
 - 现象复核：`boss1795501530` 与 `boss1795505785` 都是 `limit=10 / queueIndex=30 / queue_size=30`，分别 `handled=301 / skipped=294 / duplicates=5 / results=2` 和 `handled=287 / skipped=282 / duplicates=3 / results=2`；不是每日额度或计划数量截断。

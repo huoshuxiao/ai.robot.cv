@@ -464,8 +464,12 @@ def cmd_plan(args, cfg: Config, profile: Profile) -> int:
         adapter.close()
 
 
-def build_plan_url(cfg: Config, platform_name: str, run_id: str, limit: int | None = None) -> str:
+def build_plan_url(
+    cfg: Config, platform_name: str, run_id: str, limit: int | None = None, bridge_port: int = 8765
+) -> str:
     """把配置里的搜索口径拼成扩展 auto_plan 的入口 URL；扩展侧缺省值与配置不一致时以配置为准。"""
+    if not 1 <= bridge_port <= 65535:
+        raise ConfigError(f"桥端口必须是 1-65535：{bridge_port}")
     pc = cfg.platform(platform_name)
     cities = pc.search_cities
     if not cities:
@@ -484,6 +488,9 @@ def build_plan_url(cfg: Config, platform_name: str, run_id: str, limit: int | No
         "jobbot_exclude_title": ",".join(cfg.search.exclude_title),
         "jobbot_dedupe_days": str(cfg.defaults.dedupe_window_days),
         "jobbot_title_keywords": ",".join(cfg.search.title_keywords),
+        "jobbot_min_interval_seconds": str(cfg.defaults.min_interval_seconds),
+        "jobbot_max_interval_seconds": str(cfg.defaults.max_interval_seconds),
+        "jobbot_bridge_port": str(bridge_port),
     }
     base = template.format(query=quote(keywords[0]), city_code=cities[0].code)
     return f"{base}#" + "&".join(f"{k}={quote(v, safe=':,')}" for k, v in params.items())
@@ -492,7 +499,7 @@ def build_plan_url(cfg: Config, platform_name: str, run_id: str, limit: int | No
 def cmd_plan_url(args, cfg: Config, profile: Profile) -> int:
     platform_name = cfg.platform(args.platform).name
     run_id = args.run or f"{platform_name}{int(time.time())}"
-    url = build_plan_url(cfg, platform_name, run_id, limit=args.limit)
+    url = build_plan_url(cfg, platform_name, run_id, limit=args.limit, bridge_port=args.port)
     print(url)
     if args.explain:
         pc = cfg.platform(platform_name)
@@ -515,6 +522,11 @@ def cmd_plan_url(args, cfg: Config, profile: Profile) -> int:
               file=sys.stderr)
         print(f"  jobbot_dedupe_days     ← defaults.dedupe_window_days = {cfg.defaults.dedupe_window_days}",
               file=sys.stderr)
+        print(f"  jobbot_min_interval_seconds ← defaults.min_interval_seconds = {cfg.defaults.min_interval_seconds}",
+              file=sys.stderr)
+        print(f"  jobbot_max_interval_seconds ← defaults.max_interval_seconds = {cfg.defaults.max_interval_seconds}",
+              file=sys.stderr)
+        print(f"  jobbot_bridge_port     ← --port = {args.port}", file=sys.stderr)
         print(f"  jobbot_run             ← --run 或 {platform_name}<时间戳>（同 id 会续跑旧计划，换一批就换 id）",
               file=sys.stderr)
     return EXIT_OK
@@ -816,6 +828,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--platform", default=None)
     p.add_argument("--limit", type=int, default=None, help="覆盖 platforms.<平台>.limit_per_run")
     p.add_argument("--run", default=None, help="指定 jobbot_run（默认 <平台><时间戳>；同 id 会续跑旧计划）")
+    p.add_argument("--port", type=int, default=8765, help="扩展连接本地桥的端口")
     p.add_argument("--explain", action="store_true", help="stderr 打印每个参数的配置来源")
     p.set_defaults(func=cmd_plan_url)
 

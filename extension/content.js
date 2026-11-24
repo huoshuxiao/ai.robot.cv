@@ -265,7 +265,7 @@
       log(`仅模板不发送：${result.reject_reason || result.error || "回退模板"}`);
       return null;
     }
-    const greeting = result.greeting.replace(/\s+/g, " ").trim().slice(0, 160);
+    const greeting = result.greeting.replace(/\s+/g, " ").trim();
     state.greeting = greeting;
     setGreeting(greeting);
     const score = typeof result.score === "number" ? result.score : null;
@@ -1104,12 +1104,23 @@
     return null;
   }
 
+  // BEGIN autoPlanCanResume
+  function autoPlanCanResume(state, runId) {
+    return state.run === runId && state.error === "Could not establish connection. Receiving end does not exist.";
+  }
+  // END autoPlanCanResume
+
   async function autoPlan(params) {
     if (autoRunning) return;
     autoRunning = true;
     let state = null;
     try {
       const runId = params.get("jobbot_run") || String(Date.now());
+      const bridgePort = Number(params.get("jobbot_bridge_port") || 8765);
+      await chrome.storage.local.set({
+        jobbotBridgePort:
+          Number.isInteger(bridgePort) && bridgePort >= 1 && bridgePort <= 65535 ? bridgePort : 8765,
+      });
       const stored = await chrome.storage.local.get(AUTO_KEY);
       state = stored[AUTO_KEY];
       if (!state || state.run !== runId) {
@@ -1140,6 +1151,8 @@
             params.get("jobbot_exclude_title") || "大模型,算法,AI"
           ),
           dedupeDays: Number(params.get("jobbot_dedupe_days") || 7),
+          minIntervalSeconds: Math.max(0, Number(params.get("jobbot_min_interval_seconds") || 0)),
+          maxIntervalSeconds: Math.max(0, Number(params.get("jobbot_max_interval_seconds") || 0)),
           duplicates: [],
           filtered: [],
           titleKeywords: parseList(
@@ -1159,12 +1172,18 @@
       );
       await saveAuto(state);
       if (!state.active) {
-        setStatus(
-          `这一份计划（run=${state.run}）已经收工，这一趟没有重跑：存储里还是 ` +
-            `${(state.results || []).length} 条旧结果，直接 auto_send 会照旧那几条发。` +
-            `要按新口径重跑就换一个 run id（jobbot plan-url 每次现取一个新的）`
-        );
-        return;
+        if (autoPlanCanResume(state, runId)) {
+          state.active = true;
+          state.error = "";
+          await saveAuto(state);
+        } else {
+          setStatus(
+            `这一份计划（run=${state.run}）已经收工，这一趟没有重跑：存储里还是 ` +
+              `${(state.results || []).length} 条旧结果，直接 auto_send 会照旧那几条发。` +
+              `要按新口径重跑就换一个 run id（jobbot plan-url 每次现取一个新的）`
+          );
+          return;
+        }
       }
       state.dedupeDays = state.dedupeDays || 7;
       state.duplicates = state.duplicates || [];
@@ -1207,7 +1226,6 @@
           }
           const hitTitle = state.excludeTitle.filter((word) => (job.title || "").includes(word));
           if (hitTitle.length) return `命中职位标题排除词「${hitTitle.join("、")}」`;
-          if ((job.tags || []).some((tag) => tag.includes("应届") || tag.includes("在校"))) return "标签含应届/在校";
           if (
             !state.titleKeywords.some((word) => (job.title || "").toLowerCase().includes(word.toLowerCase()))
           )
@@ -1464,6 +1482,14 @@
     await autoSendAdvance(st, false, "等待聊天页超时（90 秒未确认发送）", "failed");
   }
 
+  // BEGIN autoSendDelayMs —— 纯函数，data/verify-20261104/send-dedupe-teeth.mjs 按标记切回原文
+  function autoSendDelayMs(state, random = Math.random) {
+    const min = Math.max(0, Number(state.minIntervalSeconds) || 0);
+    const max = Math.max(min, Number(state.maxIntervalSeconds) || min);
+    return Math.round((min + random * (max - min)) * 1000);
+  }
+  // END autoSendDelayMs
+
   async function autoSendAdvance(state, ok, error, recordStatus) {
     const current = state.jobs[state.index];
     if (!current) {
@@ -1500,8 +1526,9 @@
       return;
     }
     const next = state.jobs[state.index];
-    setStatus(`下一条 ${state.index + 1}/${state.jobs.length}`);
-    await sleep(800);
+    const delayMs = autoSendDelayMs(state);
+    setStatus(`下一条 ${state.index + 1}/${state.jobs.length}（等待 ${Math.ceil(delayMs / 1000)} 秒）`);
+    if (delayMs > 0) await sleep(delayMs);
     location.href =
       next.job.url + `#jobbot_auto=auto_send&jobbot_run=${encodeURIComponent(state.run)}`;
   }
@@ -1671,18 +1698,21 @@
       const stored = await chrome.storage.local.get([AUTO_SEND_KEY, AUTO_KEY]);
       state = stored[AUTO_SEND_KEY];
       if (!state || state.run !== run) {
-        const results = (stored[AUTO_KEY] && stored[AUTO_KEY].results) || [];
+        const plan = stored[AUTO_KEY] || {};
+        const results = plan.results || [];
         if (!results.length) {
           setStatus("没有自动计划结果，请先运行 auto_plan");
           return;
         }
         state = {
-          run: run || stored[AUTO_KEY].run,
+          run: run || plan.run,
           active: true,
           index: 0,
           jobs: results,
           records: [],
           currentJobId: null,
+          minIntervalSeconds: Math.max(0, Number(plan.minIntervalSeconds) || 0),
+          maxIntervalSeconds: Math.max(0, Number(plan.maxIntervalSeconds) || 0),
         };
         await saveAutoSend(state);
       }

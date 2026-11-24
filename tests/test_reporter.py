@@ -191,10 +191,12 @@ def test_failed_leg_still_refreshes_the_report(tmp_cfg, capsys, monkeypatch):
     _seed(tmp_cfg, [("boss", "大连某某科技", "大连·甘井子区")])
     monkeypatch.setattr(mod, "_login_cookie_present", lambda p: True)
     monkeypatch.setattr(mod, "find_profile_instances", lambda p: [])
-    monkeypatch.setattr(mod, "start_bridge", lambda port: None)
+    monkeypatch.setattr(mod, "start_bridge", lambda port, config_path="config/config.yaml": None)
     monkeypatch.setattr(mod, "start_watchdog", lambda: None)
     monkeypatch.setattr(mod, "launch_browser", lambda url, profile_dir: None)
-    monkeypatch.setattr(mod, "build_plan_url", lambda cfg, name, run_id, limit=None: "http://x")
+    monkeypatch.setattr(
+        mod, "build_plan_url", lambda cfg, name, run_id, limit=None, bridge_port=8765: "http://x"
+    )
     monkeypatch.setattr(mod, "wait_run", lambda key, run_id, timeout: None)  # 模拟超时
     monkeypatch.setattr(sys, "argv", ["start_jobbot.py", "--config", str(tmp_cfg.path)])
 
@@ -205,6 +207,79 @@ def test_failed_leg_still_refreshes_the_report(tmp_cfg, capsys, monkeypatch):
     assert "已投递 1" in out, "刷的不是刚种下去那一条"
     今日 = tmp_cfg.storage.reports_dir / f"jobbot-report-{date.today().isoformat()}-all.md"
     assert 今日.exists() and "大连·甘井子区" in 今日.read_text(encoding="utf-8")
+
+
+def test_start_jobbot_selects_enabled_platform_and_forwards_port(monkeypatch, tmp_path, capsys):
+    from types import SimpleNamespace
+
+    import start_jobbot
+
+    platform = SimpleNamespace(
+        name="liepin",
+        user_data_dir=tmp_path / "profile",
+        search_cities=(SimpleNamespace(name="北京", code="010"),),
+        limit_per_run=4,
+    )
+
+    class FakeConfig:
+        def platform(self, name=None):
+            assert name is None
+            return platform
+
+    calls = []
+    monkeypatch.setattr(start_jobbot, "load_config", lambda path: FakeConfig())
+    monkeypatch.setattr(start_jobbot, "_login_cookie_present", lambda path: True)
+    monkeypatch.setattr(start_jobbot, "find_profile_instances", lambda path: [])
+    monkeypatch.setattr(start_jobbot, "start_bridge", lambda port, config_path: calls.append((port, config_path)))
+    monkeypatch.setattr(
+        start_jobbot,
+        "build_plan_url",
+        lambda cfg, name, run_id, limit=None, bridge_port=8765: calls.append(
+            (name, run_id, bridge_port)
+        ) or "http://x",
+    )
+    monkeypatch.setattr(start_jobbot, "launch_browser", lambda url, profile_dir: None)
+    monkeypatch.setattr(start_jobbot, "wait_run", lambda key, run_id, timeout: {"active": False, "results": []})
+    monkeypatch.setattr(
+        start_jobbot.subprocess,
+        "run",
+        lambda *args, **kwargs: SimpleNamespace(returncode=0, stdout=""),
+    )
+    monkeypatch.setattr(
+        start_jobbot.sys,
+        "argv",
+        ["start_jobbot.py", "--config", "custom.yaml", "--port", "9876",
+         "--no-watchdog", "--no-report", "--no-cleanup"],
+    )
+
+    assert start_jobbot.main() == 0
+    assert calls[0] == (9876, "custom.yaml")
+    name, run_id, bridge_port = calls[1]
+    assert name == "liepin" and run_id.startswith("liepin") and bridge_port == 9876
+    assert "平台=liepin" in capsys.readouterr().out
+
+
+def test_start_bridge_passes_custom_config(monkeypatch, tmp_path):
+    import start_jobbot
+
+    calls = []
+    health = iter((False, True))
+    monkeypatch.setattr(start_jobbot, "bridge_health", lambda port: next(health))
+    monkeypatch.setattr(start_jobbot, "DATA", tmp_path)
+    monkeypatch.setattr(start_jobbot.time, "strftime", lambda fmt: "stamp")
+
+    def fake_popen(args, **kwargs):
+        calls.append((args, kwargs))
+        return object()
+
+    monkeypatch.setattr(start_jobbot.subprocess, "Popen", fake_popen)
+    start_jobbot.start_bridge(8765, "custom-config.yaml")
+
+    args, kwargs = calls[0]
+    assert args[:5] == [start_jobbot.PY, "-u", "-m", "jobbot", "--config"]
+    assert args[5:8] == ["custom-config.yaml", "bridge", "--port"]
+    assert args[8] == "8765"
+    assert kwargs["cwd"] == str(start_jobbot.ROOT)
 
 
 def test_start_jobbot_report_step_prints_each_file(tmp_cfg, capsys):
