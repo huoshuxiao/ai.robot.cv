@@ -411,6 +411,21 @@ def test_generic_quality_words_are_not_jd_only_terms(profile):
     assert g.source == "ai", g.reject_reason
 
 
+def test_generic_ability_words_are_not_jd_only_terms(profile):
+    """「能独立」是能力短语，不是 JD 独有业务；真实业务词仍要拦。"""
+    job = Job(platform="boss", job_id="ability-1", title="后端开发工程师", company="思傲拓",
+              description="要求能独立完成架构、部署、开发、运维全流程，支撑远程控船，熟练 Java/Spring Boot。")
+    text = ("我是孙文昆，看到贵司要做无人船智能平台，我参与过 Java 后端开发，"
+            "能独立完成 Spring Boot 服务搭建。")
+    g = _greet(profile, job, text)
+    assert g.source == "ai", g.reject_reason
+
+    认领 = ("我是孙文昆，看到贵司要做无人船智能平台，我参与过 Java 后端开发。"
+            "主导过远程控船功能。")
+    g2 = _greet(profile, job, 认领)
+    assert g2.source == "template" and "远程控船" in g2.reject_reason, (g2.source, g2.reject_reason)
+
+
 def test_microservice_not_done_is_contradiction(profile):
     """11-14 平台第 4 条：JD 要「微服务架构」，招呼写「我没做过这块，但在 Spring Cloud 上有经验」。
 
@@ -601,6 +616,38 @@ def test_offtopic_draft_still_gets_its_retry(profile):
     assert g.source == "ai" and g.retried_reason.startswith("复用了与本岗无关"), g.retried_reason
 
 
+def test_jd_only_claim_gets_targeted_retry(profile):
+    岗位 = _job_with("负责无人船智能平台，支撑 APP、遥控器、无人船通信和远程控船。")
+    坏稿 = ("我是孙文昆，看到贵司要做无人船智能平台，我没做过这块，但在 Java 和 Spring Boot 上有经验，"
+            "主导过使用 Spring Boot 搭建后端服务，支撑多端通信和远程控船功能。")
+    好稿 = ("我是孙文昆，看到贵司要做无人船智能平台，我在 Java 和 Spring Boot 上有经验，"
+            "主导过 Selenium 脚本维护平台，减少回归测试约 40% 工时。")
+    ai = RetryAI([坏稿, 好稿])
+    g = build_greeting(ai, profile, 岗位, make_match(), 120)
+    assert len(ai.calls) == 2, "JD 独有业务档应定向重问一次"
+    assert "第二句禁止出现任何 JD 业务词" in ai.calls[1], ai.calls[1]
+    assert g.source == "ai" and g.retried_reason.startswith("把 JD 里的「"), (g.source, g.retried_reason)
+
+
+def test_unsupported_number_gets_targeted_retry(profile):
+    坏稿 = "我是孙文昆，看到贵司要做 Java 后端，我有丰富经验，主导过 Spring Cloud 微服务，提升系统性能 20%。"
+    好稿 = ("我是孙文昆，看到贵司要做 Java 后端，我有丰富经验，"
+            "主导过日本某大型银行手机银行「目标储蓄计划」核心模块开发。")
+    ai = RetryAI([坏稿, 好稿])
+    g = build_greeting(ai, profile, make_job(), make_match(), 120)
+    assert len(ai.calls) == 2, "档案外数字档应定向重问一次"
+    assert "删掉所有数字" in ai.calls[1], ai.calls[1]
+    assert g.source == "ai" and "档案里没有的数字" in g.retried_reason, (g.source, g.retried_reason)
+
+
+def test_targeted_retry_still_bad_falls_back_without_relaxing_guard(profile):
+    坏稿 = "我是孙文昆，看到贵司要做 Java 后端，我有丰富经验，主导过 Spring Cloud 微服务，提升系统性能 20%。"
+    ai = RetryAI([坏稿, 坏稿])
+    g = build_greeting(ai, profile, make_job(), make_match(), 120)
+    assert len(ai.calls) == 2, "只重问一次，不无限重试"
+    assert g.source == "template" and "档案里没有的数字" in g.reject_reason, (g.source, g.reject_reason)
+
+
 def test_pre_rules_do_not_weaken_the_contradiction_guard(profile):
     """带上提醒也**不放松守卫**：矛盾档照样先被判死——戊 是在判死之后切句子，不是把闸关掉。
 
@@ -655,16 +702,16 @@ def test_pre_ai_absent_when_job_has_no_ai(profile):
     assert ai.rules == [""], f"这岗既没提 AI、也没要档案里的技能，却带上了按岗说明：{ai.rules}"
 
 
-def test_pre_ai_does_not_weaken_the_ai_project_guard(profile):
-    """带上提醒也不放松守卫：首探没写 AI 项目照样判死，重问那句带的是拒绝原因。"""
+def test_pre_ai_missing_project_gets_targeted_retry_without_weakening_guard(profile):
+    """带上提醒也不放松守卫：首探没写 AI 项目照样判死，二稿定向重问通过后才收。"""
     ai = RecordAI([_GOOD, _GOOD_AI])
     g = build_greeting(ai, profile, _job_with("负责大模型应用的后端服务，需要 Spring Boot。"),
                        make_match(), 120)
-    # 守卫没被按岗提醒放松：首探没写 AI 项目照样判死
-    assert g.source == "template" and "AI 项目" in g.reject_reason, g.reject_reason
     assert "Cursor" in ai.rules[0], "首探那段没带 AI 素材点名"
-    # 第 25 号（丙）：这一档历史 1/6 救回 ⇒ 不再重问，省掉一次 40-212 秒的生成
-    assert len(ai.rules) == 1, f"缺 AI 项目档不该重问，实际调用 {len(ai.rules)} 次"
+    assert len(ai.rules) == 2, f"缺 AI 项目档应定向重问一次，实际调用 {len(ai.rules)} 次"
+    assert "正文第二句必须原样写" in ai.rules[1], ai.rules[1]
+    assert g.source == "ai" and "AI 项目" in g.retried_reason, (g.source, g.retried_reason)
+    assert g.reject_reason == "", "救回后不许再占最终回退原因"
 
 
 def test_both_notes_compose(profile):
@@ -709,12 +756,7 @@ def test_skill_membership_ignores_spaces(profile):
 
 
 def test_should_retry_whitelist_is_the_link_to_the_length_bucket(profile):
-    """第 25 号（丙）白名单与第 20 号长度档之间的**接缝**——断链不会报错，只会安静地不再重问。
-
-    白名单认的是 `超长：` 这枚前缀，而那句话由 `_too_long_reason()` 生成；两边各改一处就断开。
-    两半都要有牙：① 生产校验器真给出的那句"不含技能"必须接得上白名单（不是我在测试里自己写一遍白名单词）；
-    ② 实测救回≈0 的那几档必须接不上（接上了就变成每次白烧 40-212 秒）。
-    """
+    """白名单必须接住生产校验器给出的前缀，且只放行可定向重问的档位。"""
     from jobbot.greeting import RETRY_WHITELIST, _too_long_reason, should_retry, validate_greeting
     from jobbot.models import Job
 
@@ -731,11 +773,15 @@ def test_should_retry_whitelist_is_the_link_to_the_length_bucket(profile):
     assert 原因 == "未包含任何简历技能", f"触发的不是那一档：{原因}"
     assert should_retry(原因), f"生产给的这句拒绝接不上白名单，重问会静默停：{原因}"
 
+    for 可重问 in ("把 JD 里的「远程控船」写成自己的经历",
+                   "第一人称职责主张没有档案依据（把 JD 职责写成自己的经历）",
+                   "正文含档案里没有的数字「20%」",
+                   "数字「40%」没跟档案里的来源词一起出现",
+                   "JD 涉 AI 但没体现 AI 项目（回退带 AI 项目的模板）"):
+        assert should_retry(可重问), f"这一类最近实跑高频回退，应定向重问一次：{可重问[:28]}"
     for 不救 in ("说「没做过」但 JD 要的正是档案里有的技能（自相矛盾）",
-                 "JD 涉 AI 但没体现 AI 项目（回退带 AI 项目的模板）",
-                 "档案外数字：40% 出自 Selenium 平台却写进 Cursor 移行",
                  "禁止把应聘公司写成雇主", ""):
-        assert not should_retry(不救), f"这一档实测救回≈0 ⇒ 重问＝白烧一次生成：{不救[:28]}"
+        assert not should_retry(不救), f"这一档不应重问：{不救[:28]}"
     assert "超过" not in "".join(RETRY_WHITELIST), "别用裸「超过」去匹配，它会抢到别的档"
 
 

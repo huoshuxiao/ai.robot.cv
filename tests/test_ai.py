@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 
 import pytest
@@ -645,7 +646,8 @@ def test_greeting_prompt_carries_no_slot_token_after_fix_50(profile):
 
     assert "槽" not in 系统提示词()
     assert "分段标记" in 系统提示词()
-    assert "带数字" in 系统提示词(), "没要求量化亮点 ⇒ 「体现不全」没有被正面处理"
+    assert "不再要求每条都带数字" in 系统提示词(), "必须明确数字可选，避免逼模型编造量化亮点"
+    assert "第二句禁止出现 JD 独有的业务词" in 系统提示词(), "第二句的事实边界没有写进提示词"
 
 
 def test_write_greeting_injects_this_jobs_highlight(local_config, profile, job, match):
@@ -699,18 +701,22 @@ def test_score_retries_once_on_unparseable_output(monkeypatch, ai_config, profil
     monkeypatch.setenv(KEY, "secret")
     contents = iter(["抱歉，我无法按要求输出", '{"fit": 77, "reasons": ["技能匹配"], "risks": []}'])
     calls = []
+    systems = []
 
     def transport(url, headers, payload, timeout):
         calls.append(1)
+        systems.append(payload["messages"][0]["content"])
         return json.dumps({"choices": [{"message": {"content": next(contents)}}]})
 
     client = AIClient(ai_config, profile, transport=transport)
     assert client.score_job(job, match) == (77, ["技能匹配"], [])
     assert len(calls) == 2, "解析失败必须重试一次（成功前只问了一次＝重试没生效）"
+    assert "上一稿" not in systems[0]
+    assert "上一稿" in systems[1] and "最多3条" in systems[1]
 
 
-def test_score_gives_up_after_two_unparseable_outputs(monkeypatch, ai_config, profile, job, match):
-    """负对照：两次都解析不了就返回 None（不无限重试）。"""
+def test_score_gives_up_after_two_unparseable_outputs(monkeypatch, ai_config, profile, job, match, caplog):
+    """负对照：两次都解析不了就返回 None（不无限重试），且原始输出必须留痕。"""
     monkeypatch.setenv(KEY, "secret")
     calls = []
 
@@ -718,9 +724,12 @@ def test_score_gives_up_after_two_unparseable_outputs(monkeypatch, ai_config, pr
         calls.append(1)
         return json.dumps({"choices": [{"message": {"content": "不是 JSON"}}]})
 
-    client = AIClient(ai_config, profile, transport=transport)
-    assert client.score_job(job, match) is None
+    logger = logging.getLogger("test-score-raw")
+    client = AIClient(ai_config, profile, transport=transport, logger=logger)
+    with caplog.at_level(logging.WARNING, logger="test-score-raw"):
+        assert client.score_job(job, match) is None
     assert len(calls) == 2
+    assert "不是 JSON" in caplog.text
 
 
 def test_write_greeting_appends_extra_rules(local_config, profile, job, match):
@@ -759,7 +768,7 @@ def test_first_attempt_prompt_forbids_numbers_not_in_profile(profile, job, match
     """首探就得知道"数字只能照档案原话"：这句原本只在 `RETRY_RULES` 里，等于先撞墙一次再教。
 
     11-17 今天 3 条最终回退的理由都是 `正文含档案里没有的数字「20%」`，而 `grep 20% config/profile.yaml`
-    零命中 ⇒ 守卫判得对，是提示词那句「后半句要落一条带数字…」在教模型造数字。
+    零命中 ⇒ 守卫判得对；旧提示词「后半句要落一条带数字…」会教模型造数字，现已改成数字可选。
     """
     from jobbot.greeting import RETRY_RULES
 

@@ -293,7 +293,7 @@ _GENERIC_WORDS = (
     "系统|服务|平台|开发|设计|维护|优化|项目|业务|功能|模块|接口|数据|流程|团队|需求|代码|测试|部署|"
     "性能|稳定|质量|能力|经验|方向|岗位|公司|产品|客户|技术|方案|文档|管理|分析|实现|支持|建设|运营|"
     "监控|安全|架构|框架|后端|前端|数据库|微服务|高可用|分布式|并发|中间件|容器|算法|模型|核心|整体|"
-    "相关|负责|主导|参与|使用|进行|完成|提升|提高|减少|降低|保障|确保|包括|以及|例如|比如|一方|"
+    "相关|负责|主导|参与|使用|进行|完成|提升|提高|减少|降低|保障|确保|包括|以及|例如|比如|一方|独立|"
     "稳定性|扩展性|可用性|安全性|可维护性|可扩展性|兼容性|健壮性|并发性|吞吐量|响应速度|"
     "扩展|可用|兼容|健壮|吞吐|响应|容错|伸缩|效率|体验|性|与|和|及|等|为|在|的|如|多个|各种|各类|搭建|构建"
 )
@@ -340,15 +340,31 @@ RETRY_LENGTH = (
     "只保留一句「看到贵司要做…」＋一条档案亮点＋**一个档案技能原词**，其余删掉。"
 )
 
-# 第 25 号（丙）：重问按原因放行。跨 30 份桥日志实测 22 块重问只救回 6 块（27.3%），
-# 而且分档差到 0%——「自相矛盾」6 块 0 救回（模型改不掉那副句式）、「档案外数字」「缺 AI 项目」也几乎不救。
-# 每一次不救回的重问＝白烧 40-212 秒，且 B 档下这条岗最终仍然发不出去。
-# 所以白名单只留**实测能救回**的两档（跑题 4/8＝50%、未包含技能 1/1）＋本批新加的长度档
-# （它救回的是"内容"而不是"句式"，与截断同源，值得多等一次）。
+# 11-24 最近两场 8 次招呼语只过 3 次：JD 独有业务、档案外数字、缺 AI 项目合计 5 次回退。
+# 这三档改为一次定向重问；守卫不放宽，二稿仍不过就回退模板。
+RETRY_JD_ONLY = (
+    "\n【上一稿把 JD 独有业务写成自己的经历】只写两句："
+    "第一句「我是<姓名>，看到贵司要<JD 原词>，<对方要做什么>」；"
+    "第二句「我在<档案技能>上有经验，<完整照抄一条档案亮点>」。"
+    "第二句禁止出现任何 JD 业务词；禁止用「我负责/主导/做过/支撑/实现」认领 JD 的活；不要写数字。"
+)
+RETRY_NUMBER = (
+    "\n【上一稿含档案外数字】重写时删掉所有数字、百分比、倍数、千分号；"
+    "只保留第一句点岗和第二句档案技能或具体对象亮点，不得补写新数字。"
+)
+RETRY_AI = (
+    "\n【上一稿缺 AI 项目】正文第二句必须原样写「我用 Cursor AI Agent 完成过系统移行」"
+    "或「我用 Qoder AI Agent 做过个人项目开发」；第一句点岗，最后补一个档案技能原词；不要写数字。"
+)
 RETRY_WHITELIST = (
-    "复用了与本岗无关的数据库迁移亮点",   # 跑题：8 块重问救回 4
-    "未包含任何简历技能",                  # 1 块重问救回 1
-    "超长：",                              # 长度档：`_too_long_reason()` 生成的前缀，别用裸"超过"去匹配
+    "复用了与本岗无关的数据库迁移亮点",
+    "未包含任何简历技能",
+    "超长：",
+    "把 JD 里的「",
+    "第一人称职责主张没有档案依据",
+    "正文含档案里没有的数字「",
+    "数字「",
+    "JD 涉 AI 但没体现 AI 项目",
 )
 
 
@@ -358,12 +374,20 @@ def _too_long_reason(raw: int, window: int, kept: int) -> str:
 
 
 def should_retry(reason: str) -> bool:
-    """这一条拒绝理由值不值得再问一次模型。
-
-    不在白名单里的**不是"缺陷不严重"，而是"重问治不了它"**——
-    判据（守卫）一条都没放宽：同一句正文在被拦与被发出去之前，过的仍是那六道闸。
-    """
+    """这一条拒绝理由值不值得再问一次模型；同一句正文始终要过全部守卫。"""
     return any(k in str(reason or "") for k in RETRY_WHITELIST)
+
+
+def retry_rules_for(reason: str, raw: int, window: int, kept: int, budget: int) -> str:
+    if reason.startswith("超长："):
+        return RETRY_LENGTH.format(raw=raw, window=window, kept=kept, budget=budget)
+    if reason.startswith(("把 JD 里的「", "第一人称职责主张没有档案依据")):
+        return RETRY_JD_ONLY
+    if reason.startswith(("正文含档案里没有的数字「", "数字「")):
+        return RETRY_NUMBER
+    if reason.startswith("JD 涉 AI 但没体现 AI 项目"):
+        return RETRY_AI
+    return RETRY_RULES.format(reason=reason)
 
 
 # ---- 第 28 号（戊，11-19 用户点）：生成之后，确定性切除"宾语含糊的自我否定"那半句 ----
@@ -474,7 +498,9 @@ def _accepts_extra_rules(fn) -> bool:
 PRE_AI = (
     "\n【本岗注意】这个岗的《职位描述》提到 AI／大模型／智能体。【候选人档案】里**有**这两条真经历："
     "用 Cursor AI Agent 完成系统移行、用 Qoder AI Agent 做个人项目开发。"
-    "把其中**一条**用原词写进正文（只写一条，别堆），其余篇幅留给本岗要的技术。"
+    "正文第二句必须从下面两句里**原样选一句**："
+    "「我用 Cursor AI Agent 完成过系统移行」或「我用 Qoder AI Agent 做过个人项目开发」。"
+    "只写一句，不得改写、不得遗漏；第一句点岗，最后才补一个档案技能原词。"
 )
 
 
@@ -566,8 +592,8 @@ def build_greeting(
                                     本次, len(candidate), len(新稿))
                     candidate = 新稿
                     continue
-            # 第 25 号（丙）：只有白名单里那三档才值得再问一次；不在名单里的**当场回退模板**，
-            # 日志与流水都要说出"为什么没重问"，否则下一次看的人只会看到一个 0 救回率。
+            # 只有白名单里的档位才定向重问一次；不在名单里的当场回退模板。
+            # 日志与流水都要说出为什么没重问，避免把未重问误读成重问失败。
             能重问 = can_retry and attempt == 0 and should_retry(reason)
             if logger:
                 if 能重问:
@@ -581,13 +607,13 @@ def build_greeting(
             if not 能重问:
                 break
             attempt += 1
-            if reason.startswith("超长："):
-                额外 = RETRY_LENGTH.format(
-                    raw=原文长度, window=max_chars, kept=len(cleaned),
-                    budget=max(min_chars, max_chars - 10),
-                )
-            else:
-                额外 = RETRY_RULES.format(reason=reason)
+            额外 = retry_rules_for(
+                reason,
+                raw=原文长度,
+                window=max_chars,
+                kept=len(cleaned),
+                budget=max(min_chars, max_chars - 10),
+            )
             candidate = ai_client.write_greeting(job, match, extra_rules=额外)
     return Greeting(template_greeting(profile, job, match.matched_skills, max_chars), "template",
                     reject_reason=why, reject_head=rejected[:120],

@@ -169,6 +169,53 @@ def find_hard_requirement(text: str, patterns: Iterable[re.Pattern]) -> str:
     return ""
 
 
+_FOREIGN_PLACE_PATTERN = (
+    r"日本(?:东京|大阪|京都|横滨|名古屋|福冈|北海道)?|东京|大阪|京都|横滨|名古屋|福冈|北海道|"
+    r"美国(?:纽约|旧金山|洛杉矶|西雅图|波士顿)?|纽约|旧金山|洛杉矶|西雅图|波士顿|"
+    r"加拿大(?:温哥华|多伦多)?|温哥华|多伦多|英国(?:伦敦|曼彻斯特)?|伦敦|曼彻斯特|"
+    r"法国(?:巴黎)?|巴黎|德国(?:柏林|慕尼黑)?|柏林|慕尼黑|新加坡|"
+    r"澳大利亚(?:悉尼|墨尔本)?|悉尼|墨尔本|新西兰(?:奥克兰)?|奥克兰|韩国(?:首尔)?|首尔|"
+    r"印度(?:班加罗尔)?|班加罗尔|荷兰(?:阿姆斯特丹)?|阿姆斯特丹|瑞士(?:苏黎世)?|苏黎世|"
+    r"瑞典(?:斯德哥尔摩)?|斯德哥尔摩|西班牙(?:马德里)?|马德里|意大利(?:米兰)?|米兰|"
+    r"巴西(?:圣保罗)?|圣保罗|阿联酋(?:迪拜)?|迪拜|泰国(?:曼谷)?|曼谷|"
+    r"越南(?:胡志明市?)?|胡志明市?|马来西亚(?:吉隆坡)?|吉隆坡|印尼(?:雅加达)?|雅加达|"
+    r"菲律宾(?:马尼拉)?|马尼拉|海外|境外|"
+    r"japan|tokyo|osaka|usa|unitedstates|newyork|sanfrancisco|losangeles|seattle|boston|"
+    r"canada|vancouver|toronto|unitedkingdom|london|manchester|france|paris|germany|berlin|"
+    r"munich|singapore|australia|sydney|melbourne|newzealand|auckland|korea|seoul|india|"
+    r"bangalore|netherlands|amsterdam|switzerland|zurich|sweden|stockholm|spain|madrid|"
+    r"italy|milan|brazil|saopaulo|dubai|bangkok|vietnam|malaysia|kualalumpur|indonesia|"
+    r"jakarta|philippines|manila|overseas"
+)
+_FOREIGN_WORK_LOCATION_RE = re.compile(_FOREIGN_PLACE_PATTERN, re.I)
+_WORK_LOCATION_RE = re.compile(
+    r"(?:工作地点|工作地|办公地点|办公地|常驻地|工作城市)\s*(?:为|是|在|：|:)?\s*"
+    rf"(?P<place>{_FOREIGN_PLACE_PATTERN})"
+    r"(?=$|[。；;，,\s/／·])",
+    re.I,
+)
+_OVERSEAS_ASSIGNMENT_RE = re.compile(
+    r"(?:赴|派驻|常驻)(?:日本|美国|英国|法国|德国|新加坡|澳大利亚|新西兰|韩国|印度|海外)|驻外",
+    re.I,
+)
+
+
+def find_foreign_work_location(job: Job) -> str:
+    """只认工作地/派驻说法，不把「日本客户」「海外团队」当工作地。"""
+    location = (job.location or "").strip()
+    if location and _FOREIGN_WORK_LOCATION_RE.search(location):
+        return location
+    identity = " ".join([job.title, *job.tags])
+    match = _OVERSEAS_ASSIGNMENT_RE.search(identity)
+    if match:
+        return match.group(0)
+    match = _WORK_LOCATION_RE.search(job.description or "")
+    if match:
+        return match.group("place")
+    match = _OVERSEAS_ASSIGNMENT_RE.search(job.description or "")
+    return match.group(0) if match else ""
+
+
 def _skill_hits(job: Job, skills: Iterable[str]) -> list[str]:
     text = " ".join([job.title, *job.tags, job.description])
     hits: list[str] = []
@@ -254,6 +301,16 @@ def score_job(job: Job, profile: Profile, search: SearchConfig, city: str) -> Ma
                 risks=[],
                 skipped=True,
             )
+
+    foreign_location = find_foreign_work_location(job)
+    if foreign_location:
+        detail = f"工作地为「{foreign_location}」（日本/海外）⇒ 地区硬闸，不投递"
+        return MatchResult(
+            score=0,
+            reasons=[detail],
+            risks=[detail],
+            skipped=True,
+        )
 
     reasons: list[str] = []
     risks: list[str] = []

@@ -1524,6 +1524,24 @@
   }
   // END autoSendEntryAction
 
+  // BEGIN autoSendDuplicateAction —— 纯函数，data/verify-20261104/send-dedupe-teeth.mjs 按标记切回原文
+  function autoSendDuplicateAction(result) {
+    if (!result || result.ok !== true) {
+      return { action: "skip", reason: "发送前去重检查失败" };
+    }
+    if (result.duplicate === true) {
+      return { action: "skip", reason: result.duplicate_reason || "台账判为重复" };
+    }
+    if (result.duplicate_check_error) {
+      return { action: "skip", reason: "发送前去重检查读取台账失败" };
+    }
+    if (result.duplicate !== false) {
+      return { action: "skip", reason: "发送前去重检查未返回明确结果" };
+    }
+    return { action: "proceed" };
+  }
+  // END autoSendDuplicateAction
+
   async function autoSendCurrent(state) {
     const current = state.jobs[state.index];
     if (!current) {
@@ -1574,6 +1592,13 @@
         `规则分 ${current.score} 未拿到通过判定`,
         "skipped"
       );
+      return;
+    }
+    const duplicateCheck = await requestScore(current.job);
+    const duplicateAction = autoSendDuplicateAction(duplicateCheck);
+    if (duplicateAction.action === "skip") {
+      setStatus(`已拦下（不发送）：${duplicateAction.reason}`);
+      await autoSendAdvance(state, false, duplicateAction.reason, "skipped");
       return;
     }
     const button = findChatButton();

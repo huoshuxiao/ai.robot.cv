@@ -26,17 +26,18 @@ def test_goal_alignment(cfg, profile):
         for match in re.finditer(r"^-\s*(\S+)\s*$", _goal_section(goal, "### 地区"), re.M)
     }
     goal_limit = int(
-        re.search(r"^-\s*(\d+)\s*$", _goal_section(goal, "### 发送简历的数量"), re.M).group(1)
+        re.search(
+            r"^-\s*(\d+)\s*$",
+            _goal_section(goal, "### 每个平台每个轮次简历发送的数量"),
+            re.M,
+        ).group(1)
     )
     assert goal_cities
 
     pc = cfg.platform("boss")
     assert pc.enabled
-    # 当前配置按 CHANGELOG 为平台验证临时收窄为「只大连 + 数量 1」；
-    # 这里守住的是不越过 AGENTS.md，而不是强求每次都与全量目标逐字相同。
     assert {city.name for city in pc.search_cities} <= goal_cities
     assert 0 < pc.limit_per_run <= goal_limit
-    assert 0 < pc.limit_per_day <= goal_limit
     assert cfg.defaults.dedupe_window_days == 7
     assert profile.name == "孙文昆"
     assert profile.years_experience == 21

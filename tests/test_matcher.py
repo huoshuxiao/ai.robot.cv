@@ -531,8 +531,9 @@ def test_education_non_fulltime_accepted_passes(profile, search):
     assert not any("学历" in r and "硬拦" in r for r in result.reasons)
 
 
-def test_language_hard_requirement_blocks(profile, search):
-    job = make_job(description="负责Java后端开发，要求日语N2及以上，熟练Java、Spring Boot。")
+@pytest.mark.parametrize("level", ["N1", "N2"])
+def test_language_hard_requirement_blocks(profile, search, level):
+    job = make_job(description=f"负责Java后端开发，要求日语{level}及以上，熟练Java、Spring Boot。")
     result = score_job(job, profile, search, "大连")
     assert result.skipped is True
     assert any("外语" in r and "硬拦" in r for r in result.reasons)
@@ -578,6 +579,51 @@ def test_location_match_not_blocked(profile, search):
     job = make_job(location="大连·甘井子区")
     result = score_job(job, profile, search, "大连")
     assert not any("不在目标城市" in r for r in result.reasons)
+
+
+@pytest.mark.parametrize(
+    "location",
+    ["日本·东京", "日本东京", "美国·纽约", "英国·伦敦", "新加坡", "澳大利亚·悉尼", "海外", "境外"],
+)
+def test_foreign_work_location_hard_blocks(profile, search, location):
+    job = make_job(location=location)
+    result = score_job(job, profile, search, "大连")
+    assert result.skipped is True
+    assert any("地区硬闸" in reason and location in reason for reason in result.reasons)
+
+
+@pytest.mark.parametrize(
+    "description",
+    [
+        "负责Java后端开发，工作地点：日本东京，熟练Spring Boot。",
+        "负责Java后端开发，工作地点：美国纽约，熟练Spring Boot。",
+        "负责Java后端开发，办公地点在英国伦敦，熟练Spring Boot。",
+        "负责Java后端开发，工作地点：新加坡，熟练Spring Boot。",
+        "负责Java后端开发，办公地点在海外，熟练Spring Boot。",
+        "负责Java后端开发，需赴日本工作，熟练Spring Boot。",
+    ],
+)
+def test_foreign_work_location_in_description_hard_blocks(profile, search, description):
+    job = make_job(description=description)
+    result = score_job(job, profile, search, "大连")
+    assert result.skipped is True
+    assert any("地区硬闸" in reason for reason in result.reasons)
+
+
+def test_foreign_assignment_in_title_hard_blocks(profile, search):
+    job = make_job(title="Java（驻外罗马尼亚-布加勒斯特）", location="北京")
+    result = score_job(job, profile, search, "北京")
+    assert result.skipped is True
+    assert any("地区硬闸" in reason and "驻外" in reason for reason in result.reasons)
+
+
+def test_foreign_client_or_overseas_team_is_not_work_location(profile, search):
+    job = make_job(
+        location="大连·高新区",
+        description="负责Java后端开发，服务日本客户和美国客户，与海外团队协作，熟练Spring Boot。",
+    )
+    result = score_job(job, profile, search, "大连")
+    assert not any("地区硬闸" in reason for reason in result.reasons)
 
 
 def test_age_cap_hard_blocks(profile, search):

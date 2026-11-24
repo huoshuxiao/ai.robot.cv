@@ -583,6 +583,33 @@ def test_ai_score_does_not_ask_the_model_for_a_hard_blocked_job(cfg, profile):
     assert any("既不含目标方向词也不是工程师序列" in reason for reason in result["reasons"])
 
 
+def test_three_user_hard_gates_reach_send_gate_without_ai(cfg, profile):
+    from jobbot.bridge import make_ai_score
+
+    base = {
+        "id": "hard-gate",
+        "title": "Java开发工程师",
+        "company": "示例科技",
+        "salary": "15-25K",
+        "salaryRaw": "15-25K",
+        "area": "大连·中山区",
+        "tags": ["3-5年", "本科"],
+        "description": "负责Java后端开发，熟练Spring Boot与PostgreSQL。",
+    }
+    cases = [
+        ({**base, "description": base["description"] + "要求全日制本科及以上学历。"}, "学历"),
+        ({**base, "description": base["description"] + "要求日语N1及以上。"}, "外语"),
+        ({**base, "area": "日本·东京"}, "地区硬闸"),
+    ]
+    for job, gate in cases:
+        ai = FakeAI((100, [], []))
+        result = make_ai_score(cfg, profile, ai, {"job": job})
+        assert result["passed"] is False
+        assert result["skipped"] is True
+        assert ai.calls == 0
+        assert any(gate in reason for reason in result["reasons"])
+
+
 def test_greeting_response_names_the_gate_that_blocked_it(cfg, profile):
     """硬拦岗的招呼语照旧生成（面板手工发送本来就不受分数闸管），但响应必须说清是哪一条闸拦的。
 

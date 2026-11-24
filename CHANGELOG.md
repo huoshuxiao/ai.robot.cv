@@ -4,6 +4,66 @@
 > 口径标签：**[平台实跑]** = 在 BOSS 站内真跑；**[本机实跑]** = 只到本机 / 离线夹具 / 本地模型，没有上平台。
 > 搬家记录：README.md 第 9 节「验证状态」的条目原样移到本文件末尾「验证状态（自 README.md 第 9 节搬入）」一节，字句未改（仅一处方向措辞修正，见 2026-11-02 条目）。
 
+## 2026-11-24 only-2 修复（平台实跑完成）
+
+- 现象复核：`boss1795501530` 与 `boss1795505785` 都是 `limit=10 / queueIndex=30 / queue_size=30`，分别 `handled=301 / skipped=294 / duplicates=5 / results=2` 和 `handled=287 / skipped=282 / duplicates=3 / results=2`；不是每日额度或计划数量截断。
+- 直接根因：两场共 8 次招呼语生成，只有 3 次 `source=ai`；5 次回退模板，扩展 B 档模板不发送，所以最终只发 2 条。拒绝原因是 JD 独有业务被写成自己的经历、档案外数字（如 20%）、JD 涉 AI 但正文缺 AI 项目。
+- 修复：提示词取消“每条必须带数字”的诱导，改成数字可选、只能照档案；新增两句结构，第二句禁止 JD 独有业务/职责/数字。缺 AI 项目时首探要求原样写 Cursor/Qoder 档案项目；JD 认领、档案外数字、缺 AI 项目三类各增加一次定向重问，二稿仍不过全部守卫就回退模板。反夸大、数字出处、JD 认领等守卫均未放宽，模板仍不发送。
+- 回归：最终 `pytest` → **390 passed**（72.29 秒）；`ruff check src tests start_jobbot.py` 与 `git diff --check` 通过。最近两场 4 个真实拒绝岗位本地复测全部通过：极联股份 75 字、钜弘技术 82 字、CIC 灼识咨询 98 字、思傲拓 83 字，均 `source=ai`。思傲拓首次复测暴露「能独立」被误当 JD 独有业务，已把「独立」加入通用能力词并补正负对照，复测通过。
+- 2026-11-24 17:19:19（CST）按用户命令启动 `.venv/bin/python start_jobbot.py --send`，run `boss1795511959`，`limit=10`；发送前台账 `sent=336 / skipped=1`、今日已投 19。BOSS 曾跳到登录页，用户扫码后同一 run 于 17:57 恢复搜索。
+- **[平台实跑]** `auto_plan` 收官 10 条，但第 10 条「博彦科技 / Java（驻外罗马尼亚-布加勒斯特）」暴露地区闸漏查标题/标签。立即停桥并核对台账 `run_rows=0`，确认尚未外发；`find_foreign_work_location()` 补查标题与标签的「驻外」说法，新增标题驻外回归用例，相关 149 项测试通过。随后从计划移除该境外候选，把发送状态重置为 9 条并恢复同一 run。
+- **[平台实跑]** `auto_send` 收官 `records=9 / sent=9`；9 条均先 `/score` 复查、后 `/mark_sent` 落账。台账 `sent` 从 336 增至 345，`skipped=1`，本场 9 行全部 `sent`，无同公司同职位重复，境外候选未落账；今日日报从 19 增至 28。`audit_run` 退出码 0，I 补账缺口 0；因计划存储已压实，F 闸外发送不参与判定，改由发送清单、台账和桥日志逐岗核对。运行结束于 19:25:46，时长 2 小时 6 分钟 28 秒（7587.8 秒）。
+- 最终机器审计 10/10 全绿：发送清单 9 条、发送记录 9 条全 sent、台账 9 行全 sent、境外候选 0、重复公司职位 0、日报 28、逐岗先复查后落账 9/9。证据：`data/bridge-start-20261124-191833.log`（sha256 `5374f267…0b48af`）、`reports/jobbot-report-2026-11-24-all.md`（sha256 `13f35312…e26`）、`reports/jobbot-report-2026-11-24-boss.md`（sha256 `2f325785…cfd`）、`data/jobbot.sqlite3`（sha256 `23314a75…4f4`）。未提交、未 push。
+
+## 2026-11-24 每轮数量语义修正（平台实跑完成）
+
+- `AGENTS.md` 将数量口径明确为「每个平台每个轮次简历发送的数量」，平台、地区、数量均可配置；本轮目标值为 10。
+- `start_jobbot.requested_run_limit()` 只取 `platforms.boss.limit_per_run` 或本次 `--limit`，不再用当日已投递数量、`limit_per_day` 或每日剩余额度截断；`--limit` 可大于 `limit_per_day`，0 仍表示不启动。独立 CLI/模拟器的每日配额逻辑不在本次入口链路内。
+- 入口 URL 的 `jobbot_limit` 改传 `run_limit`，扩展仍按 `state.limit` 收满每轮计划；没有新增或放宽其他发送闸门。
+- 定向回归：`pytest tests/test_start_jobbot.py tests/test_config.py` → **36 passed**（2.56 秒）；`pytest tests/test_cli.py::test_plan_url_carries_every_config_value tests/test_cli.py::test_plan_url_overrides_and_limit` → **2 passed**（0.50 秒）。
+- 按用户指令启动 `.venv/bin/python start_jobbot.py --send`，run `boss1795492942`，2026-11-24 12:02:22（CST）开始；启动日志明确 `limit=10（按平台每轮配置，不按每日剩余额度截断）`。当时台账今日已投 10，本场仍按每轮 10 启动。30 个搜索组合全部跑完，最终 5 条有效计划，未凑满 10 条的原因是队列耗尽，不是每日限额截断。
+- **[平台实跑]** `auto_plan` 收官 `results=5 / 过闸=5`：北京阿里巴巴 Java 开发工程师 77；杭州柯莱特集团 java 开发 69；杭州建融在线 Java 开发工程师（电商）89；珠海同海科技 JAVA 高级开发工程师（独立顾问）85；珠海平行时空全栈开发工程师（Java + Vue）80。
+- **[平台实跑]** `auto_send` 收官 `records=5 / sent=5`；`audit_run` 退出码 0，F「闸外发送」未见证据，I 补账对账缺口 0。台账 `sent` 从 327 增至 332，`skipped=1`，本场 5 行全部 `status=sent`；今日日报从 10 增至 15。运行结束于 13:26:18，时长 1 小时 23 分钟 56 秒（5036.5 秒）。
+- 平台实跑中发现同场同公司同职位可在评分阶段同时过闸，发送腿却只在计划阶段查一次台账；若两条都拿到有效招呼语并进入发送清单，且发送前尚未落账，会连续投递。本场两条阿里巴巴中，杭州那条因招呼语回退被跳过，未形成重复发送样本。`autoSendCurrent` 在每条点击沟通前再调 `/score` 查台账；`duplicate=true`、无响应、缺 `duplicate` 字段或 `duplicate_check_error` 都记 `skipped`，只有明确 `duplicate=false` 才放行。为本场加载新代码，三次只重启专用浏览器并用同一 run ID 续跑，未重开搜索；`0.5.28` 先现读载入，随后仅修正测试文件名注释，按一版一号升到 `0.5.29`；13:25 存储版本戳已现读为 `0.5.29`。
+- 发送前复查闸实跑证据：13:25:36、13:25:47、13:25:56、13:26:03、13:26:09 各有一次发送岗位 `/score`，均返回 `dup=False`，随后才有 5 次 `/mark_sent`；本场 5 条发送前检查全部走通。计划腿另有真实去重样本：13:13:38「奕绅 / 18-25w Java 后端开发 大型科技企业」规则分 96，桥返回 `passed=False dup=True`，扩展记入 `duplicates`，原因「同公司同职位 7 天内已投递」。
+- 去重闸尺子 `data/verify-20261104/send-dedupe-teeth.mjs`：正对照 8 格全绿；负对照摘掉“缺 duplicate 字段即跳过”后同输入变放行、判红 1 格且 EXIT=1。`node --check extension/content.js`、入口页闸 6 格、面板归属 6 格、正文补抓 3 臂、字体接线 7 格、UI 挂件 6 条、字体明文 8 格均通过；`background.js/profile.js/cipher.js` 语法检查通过。
+- 证据：`data/bridge-start-20261124-113639.log`（sha256 `1266fe57…087a7e`）、`reports/jobbot-report-2026-11-24-all.md`（sha256 `e9dfa1ae…581046`）、`reports/jobbot-report-2026-11-24-boss.md`（sha256 `efd46191…2a7a5`）、`data/jobbot.sqlite3`（sha256 `093e9e3c…153b4f`）。未提交、未 push。
+
+## 2026-11-24 更新规则平台实跑：R2 两条，当日 10/10
+
+- 按更新后的 `AGENTS.md` / `config.yaml` 执行 `.venv/bin/python start_jobbot.py --send`，run `boss1795491400`。今日已有 8 条，`effective_run_limit` 正确把本轮限制为 2 条。
+- **[平台实跑]** `auto_plan` 收官 2/2：高新人 / 高级 JAVA 开发工程师（规则 72、AI fit 85、合并 80、AI 招呼语 56 字）；中软国际 / Java 高级开发工程师（规则 96、AI fit 75、合并 83、AI 招呼语 97 字）。
+- **[平台实跑]** `auto_send` 收官 `records=2 / sent=2`；`audit_run` 退出码 0，未见「闸外发送」，发送与台账配对缺口 0。台账 `sent=327 / skipped=1`，今日日报「已投递 10」，运行时长 784.7 秒。
+- 同场硬闸读数：薪资硬拦 41、硬过滤 4、学历硬拦 1；明思软件因「全日制本科」被拦，未进入计划。
+- 测试：`pytest` → **387 passed**（63.57 秒）；`ruff` 与扩展 JS 检查通过。
+- 证据：`data/verify-20261104/run-boss1795491400.log`（sha256 `6178c76d…94987ea`）、`data/bridge-start-20261124-113639.log`（sha256 `2f9975e0…ac3b979cc`）、`reports/jobbot-report-2026-11-24-all.md`。未提交、未 push。
+
+## 2026-11-24 规则优化：全境外工作地 + 每日剩余额度
+
+- 按更新后的 `AGENTS.md` / `config.yaml` 审计：十城、每轮/每日 10、7 天可配置去重、非大连 25K 下限、职位/技能/学历/外语匹配与招呼语反夸大均已接线。
+- 地区闸补强：原 `find_foreign_work_location()` 只列日本/海外，现扩展到美国、加拿大、英国、法国、德国、新加坡、澳大利亚、新西兰、韩国、印度等常见国家/城市及英文名；仍只认 `job.location` 或正文里的显式工作地/派驻说法，「服务美国客户」「海外团队」不误当工作地。
+- 每日额度补强：`start_jobbot.effective_run_limit()` 现在取 `min(limit_per_run, limit_per_day - sent_today)`，`--limit` 也只能缩小不能越过每日余额。今日已有 8 条 `sent`，因此新一场实际最多发送 2 条，而不是再发 10 条。
+- 测试：`pytest` → **387 passed**（63.57 秒）；`ruff check src tests start_jobbot.py` 退出码 0；扩展 JS `node --check` 通过。
+- 下一步：重启旧桥后按用户指令运行 `.venv/bin/python start_jobbot.py --send`，由用户验证。
+
+## 2026-11-24 AI 精排截断修复 + 现有计划发送
+
+- 失败诊断：岗位「数字孪生后端开发工程师 / 东莞立讯技术」两次原始返回都是 `done_reason=length`、`eval_count=300`，模型写了十几条 reasons，JSON 未闭合；不是超时。证据 `data/verify-20261104/ai-score-failed-raw-before-repair.json`。
+- 修复：`AIClient.score_job` 解析失败时记录原始返回；第二次尝试改用短 JSON 修复提示词（最多 3 条 reasons/risks、每条不超过 40 字、总输出不超过 300 字），仍不兜底规则分。单岗复测：第一次仍截断，第二次 `done_reason=stop`、65 token、返回 `fit=85` 和完整 JSON，总耗时 395.5 秒；证据 `data/verify-20261104/ai-score-failed-raw.json`。
+- **[平台实跑]** 复用原 run `boss1795452541` 的 9 条有效计划，未重跑搜索：8 条确认发送，1 条「悦智人工智能 / 数据集成datax 的后端java开发」返回 `unconfirmed：未找到沟通按钮`。该岗位详情页现读已跳转到 BOSS 通用就业前景页，页面无 `.job-detail-op/.btn-startchat/.op-btn-chat`，无法补发。
+- 台账：发送前 `sent=317 / skipped=1`，发送后 `sent=325 / skipped=1`；今日 8 条 `sent_at` 均为 2026-11-24 11:18–11:19。日报 `reports/jobbot-report-2026-11-24-all.md` 显示「已投递 8」。
+- 证据：`data/verify-20261104/existing-send-result.json`（sha256 `4e221044…e855ab09`）、`existing-send-watch-result.json`、`existing-plan-boss1795452541.json`、`auto_send_existing.url`。
+- 测试：`pytest` → **378 passed**（69.40 秒）；`ruff check src tests` 退出码 0。未提交、未 push。
+
+## 2026-11-23 硬闸优化：学历 / 日语 N1-N2 / 日本与海外工作地
+
+- 学历闸：删掉 `EDUCATION_CONFLICT_RES` 里重复的裸 `全日制`，恢复 `(?<!非)全日制` 的负向前查；`非全日制也可/学历不限` 不再被误判，`全日制/统招/学位` 仍走 `hard_block`。
+- 外语闸：`LANGUAGE_CONFLICT_RES` 的 `(?:英语|日语)(?:n1|n2|...)` 保持硬要求拦截；`N2优先/可接受` 同小句仍软化放行。N1/N2 硬要求都进了回归用例。
+- 地区闸：新增 `find_foreign_work_location()`，只认 `job.location` 里的日本/东京/大阪/京都/海外/境外，或正文里显式的「工作地点/办公地点/常驻地＝日本/海外」与「赴日本/派驻海外/驻外」；不把「日本客户」「海外团队」当工作地。
+- 发送链：`bridge.make_ai_score` 在规则硬拦时早退且不精排；`extension/content.js autoSendCurrent` 只放行 `current.passed === true`；`start_jobbot.py` 只把 `passed` 结果交给 `auto_send`。
+- 测试：`pytest` → **378 passed**（62.90 秒）；`ruff`、扩展 JS `node --check` 均通过。
+- 下一步：按用户指令运行 `.venv/bin/python start_jobbot.py --send`，由用户验证平台结果。
+
 ## 2026-11-02 双模型 AI 精排平台跑通（qwen 评分 + R1 招呼）
 
 - 结论：AI 精排改由非 reasoning 的 `qwen2.5:7b` 评分，招呼语仍用 `deepseek-r1:8b`；平台 `auto_plan` 已跑出 3 条精排结果，规则 61 → AI fit 85 → 合并 68/60，全部 `ai_scored=true`。
