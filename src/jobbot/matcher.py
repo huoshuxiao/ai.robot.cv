@@ -273,6 +273,14 @@ def score_job(job: Job, profile: Profile, search: SearchConfig, city: str) -> Ma
     # 才连职位正文一起拦。反例来自当天实跑：正文里的福利条款「保险齐全／健康保险（日本法定社保）」
     # 把富智（12-24K）与大连连英弘（18-22K）两条纯 Java 岗判成 0 分。
     haystack = " ".join([job.title, job.company, *job.tags])
+    for company in search.exclude_companies:
+        if contains_term(job.company, company):
+            return MatchResult(
+                score=0,
+                reasons=[f"公司名命中排除词「{company}」，主动跳过"],
+                risks=[],
+                skipped=True,
+            )
     for bad in search.exclude_keywords:
         if contains_term(haystack, bad):
             return MatchResult(

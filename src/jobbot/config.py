@@ -7,7 +7,7 @@ from typing import Any
 
 import yaml
 
-SUPPORTED_PLATFORMS = {"boss"}
+SUPPORTED_PLATFORMS = {"boss", "zhaopin"}
 
 
 class ConfigError(Exception):
@@ -50,6 +50,7 @@ class SearchConfig:
     title_keywords: tuple[str, ...] = ("Java", "后端", "服务端")
     # `exclude_keywords` 的子集：只有列在这里的词才**额外**匹配职位正文（工作地/身份/岗位类，正文里出现即无歧义）
     exclude_keywords_in_jd: tuple[str, ...] = ()
+    exclude_companies: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -373,6 +374,11 @@ def _parse_search(data: dict[str, Any]) -> SearchConfig:
             for x in _list(
                 raw.get("exclude_keywords_in_jd", []), "config.search.exclude_keywords_in_jd"
             )
+            if str(x).strip()
+        ),
+        exclude_companies=tuple(
+            str(x).strip()
+            for x in _list(raw.get("exclude_companies", []), "config.search.exclude_companies")
             if str(x).strip()
         ),
     )

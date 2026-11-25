@@ -22,10 +22,10 @@ def local_timestamp(value: Any) -> str:
     return parsed.astimezone().isoformat(timespec="seconds")
 
 
-def _job_from_record(record: dict[str, Any]) -> Job:
+def _job_from_record(record: dict[str, Any], platform: str) -> Job:
     raw = record.get("job") if isinstance(record.get("job"), dict) else {}
     return Job(
-        platform="boss",
+        platform=platform,
         job_id=str(raw.get("id") or "").strip(),
         title=str(raw.get("title") or "").strip(),
         company=str(raw.get("company") or "").strip(),
@@ -48,7 +48,7 @@ def import_extension_results(
         if not isinstance(record, dict):
             counts["skipped"] += 1
             continue
-        job = _job_from_record(record)
+        job = _job_from_record(record, platform)
         if not job.job_id or not job.title:
             counts["skipped"] += 1
             continue

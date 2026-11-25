@@ -151,6 +151,19 @@ def test_online_score_parses_json_and_guards_prompt(monkeypatch, ai_config, prof
     assert client.last_provider == "online"
 
 
+def test_ollama_score_transport_failure_does_not_retry(monkeypatch, local_config, profile, job, match):
+    monkeypatch.delenv(KEY, raising=False)
+    calls = []
+
+    def transport(url, headers, payload, timeout):
+        calls.append((url, timeout))
+        raise TimeoutError("timed out")
+
+    client = AIClient(local_config, profile, transport=transport, sleeper=lambda _: None)
+    assert client.score_job(job, match) is None
+    assert len(calls) == 1
+
+
 def test_online_retries_once(monkeypatch, ai_config, profile, job, match):
     monkeypatch.setenv(KEY, "secret")
     attempts = []

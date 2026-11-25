@@ -257,7 +257,7 @@ class AIClient:
     def greeting_system_tail(min_chars: int, max_chars: int) -> str:
         下限 = max(int(min_chars), round(int(max_chars) / 2))
         return (
-            f"写一段 {下限}-{int(max_chars)} 个汉字的 BOSS 直聘打招呼语，全文不超过 {int(max_chars)} 个字："
+            f"写一段 {下限}-{int(max_chars)} 个汉字的招聘平台打招呼语，全文不超过 {int(max_chars)} 个字："
             "只写两句：第一句点明对方岗位要做什么，第二句只写档案里的技能或具体项目亮点。"
             "第二句禁止出现 JD 独有的业务词、职责、数字；禁止用「我负责/主导/做过/支撑」认领 JD 的活。"
             "口语自然，不提薪资数字，不要引号、标题或解释，只输出正文。"
@@ -546,6 +546,9 @@ class AIClient:
                 max_tokens=300,
                 json_mode=True,
             )
+            if content is None:
+                self.log.warning("AI 精排请求失败，不自动重发（解析失败才重试）")
+                return None
             parsed = self._parse_score(content)
             if parsed is not None:
                 return parsed

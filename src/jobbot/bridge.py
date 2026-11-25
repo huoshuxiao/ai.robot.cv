@@ -4,7 +4,9 @@ import json
 import logging
 import re
 import sqlite3
+import threading
 import time
+from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -15,6 +17,8 @@ from .greeting import build_greeting, tail_defect
 from .matcher import merge_ai_score, score_job
 from .models import Job
 from .storage import Storage, now_local
+
+_AI_LOCK = threading.Lock()
 
 # 《职位描述》尾部混进**列表页其它岗位**时留下的形状：`城市 职位名 薪资`（11-18 第一百三十一批查到）。
 # 定义只留这一份：`data/verify-20261104/jd_card_pollution_probe.py` 也 import 它，
@@ -63,6 +67,7 @@ def verdict_row(stage: str, job: dict[str, Any], result: dict[str, Any]) -> dict
     row: dict[str, Any] = {
         "time": now_local().isoformat(timespec="seconds"),
         "stage": stage,
+        "platform": str(job.get("platform") or "boss"),
         "job_id": result.get("job_id", ""),
         "title": str(job.get("title", ""))[:80],
         "company": str(job.get("company", ""))[:60],
@@ -131,6 +136,8 @@ def verdict_row(stage: str, job: dict[str, Any], result: dict[str, Any]) -> dict
         row["reasons"] = result.get("reasons")
     if result.get("elapsed") is not None:
         row["elapsed"] = result.get("elapsed")
+    if result.get("queue_wait_seconds") is not None:
+        row["queue_wait_seconds"] = result.get("queue_wait_seconds")
     return row
 
 
@@ -148,7 +155,7 @@ def job_from_payload(payload: dict[str, Any]) -> Job:
     if not isinstance(tags, list):
         tags = [str(tags)]
     return Job(
-        platform="boss",
+        platform=str(raw.get("platform") or payload.get("platform") or "boss"),
         job_id=str(raw.get("id") or "extension"),
         title=str(raw.get("title") or "Java后端开发工程师").strip(),
         company=str(raw.get("company") or "").strip(),
@@ -166,7 +173,8 @@ def job_from_payload(payload: dict[str, Any]) -> Job:
 def city_for_payload(cfg: Config, payload: dict[str, Any]) -> str:
     """按候选所属城市评分；扩展没带 searchCity（旧版/单城手工）时退回配置里那一个城市。"""
     raw = payload.get("job") if isinstance(payload.get("job"), dict) else payload
-    return str((raw or {}).get("searchCity") or "").strip() or cfg.platform("boss").city
+    platform = str((raw or {}).get("platform") or payload.get("platform") or "boss")
+    return str((raw or {}).get("searchCity") or "").strip() or cfg.platform(platform).city
 
 
 def ledger_duplicate(cfg: Config, job: Job, logger: Any = None) -> tuple[bool, str, str]:
@@ -177,7 +185,7 @@ def ledger_duplicate(cfg: Config, job: Job, logger: Any = None) -> tuple[bool, s
     """
     try:
         duplicate, reason = Storage(cfg.storage.db).is_duplicate(
-            "boss",
+            job.platform,
             job.job_id,
             job.company,
             job.title,
@@ -190,10 +198,10 @@ def ledger_duplicate(cfg: Config, job: Job, logger: Any = None) -> tuple[bool, s
         return False, "", str(exc)[:200]
 
 
-def _score_from_cache(job_id: str) -> int | None:
-    """扩展发 `/mark_sent` 时不带分数（11-11 起日报「分数」列全 0）；先在本场结果缓存里按 job_id 找回。"""
+def _score_from_cache(job_id: str, platform: str = "boss") -> int | None:
+    """扩展发 `/mark_sent` 时不带分数；先在本场结果缓存里按平台+job_id 找回。"""
     for result in reversed(list(_RESULT_CACHE.values())):
-        if result.get("job_id") == job_id:
+        if result.get("job_id") == job_id and result.get("platform", "boss") == platform:
             try:
                 return int(result.get("score"))
             except (TypeError, ValueError):
@@ -201,8 +209,8 @@ def _score_from_cache(job_id: str) -> int | None:
     return None
 
 
-def _score_from_verdicts(cfg: Config, job_id: str) -> int | None:
-    """缓存被挤掉或桥刚重启时，退到 `verdicts.jsonl` 倒着找同一 job_id 的最后一枚数字分数。"""
+def _score_from_verdicts(cfg: Config, job_id: str, platform: str = "boss") -> int | None:
+    """缓存被挤掉或桥刚重启时，退到 `verdicts.jsonl` 倒着找同平台同 job_id。"""
     try:
         lines = Path(cfg.storage.verdicts).read_text(encoding="utf-8").splitlines()
     except OSError:
@@ -214,7 +222,7 @@ def _score_from_verdicts(cfg: Config, job_id: str) -> int | None:
             row = json.loads(line)
         except ValueError:
             continue
-        if isinstance(row, dict) and row.get("job_id") == job_id:
+        if isinstance(row, dict) and row.get("job_id") == job_id and row.get("platform", "boss") == platform:
             try:
                 return int(row.get("score"))
             except (TypeError, ValueError):
@@ -250,7 +258,11 @@ def make_mark_sent(cfg: Config, payload: dict[str, Any], logger=None) -> dict[st
         except (TypeError, ValueError):
             score_int = 0
         if score_int <= 0:
-            score_int = _score_from_cache(job.job_id) or _score_from_verdicts(cfg, job.job_id) or 0
+            score_int = (
+                _score_from_cache(job.job_id, job.platform)
+                or _score_from_verdicts(cfg, job.job_id, job.platform)
+                or 0
+            )
         store.record_planned(
             job,
             score=score_int,
@@ -260,8 +272,8 @@ def make_mark_sent(cfg: Config, payload: dict[str, Any], logger=None) -> dict[st
             # 写进台账就成了"把北京记成大连"（日报的地区列正是从这里取的）。
             area=str((payload.get("job") or {}).get("area") or payload.get("area") or "").strip(),
         )
-        store.mark_sent("boss", job.job_id, str(payload.get("evidence") or "extension:auto_send")[:500])
-        counts = store.status_counts("boss")
+        store.mark_sent(job.platform, job.job_id, str(payload.get("evidence") or "extension:auto_send")[:500])
+        counts = store.status_counts(job.platform)
         row.update({"ledger_rows": sum(counts.values()), "by_status": counts, "db": str(cfg.storage.db)})
         if logger:
             logger.info(
@@ -463,6 +475,7 @@ def cache_key(job: dict[str, Any]) -> str:
     """岗位指纹：页面掉落后续跑会重复请求同一条岗位，用它命中缓存，不再白等 3-5 分钟。"""
     return "|".join(
         [
+            str(job.get("platform") or "boss"),
             str(job.get("id") or ""),
             str(job.get("title") or ""),
             str(job.get("company") or ""),
@@ -495,7 +508,7 @@ def serve_bridge(cfg: Config, profile: Profile, port: int = 8765) -> None:
     ledger_path = Path(cfg.storage.db)
     ledger_existed = ledger_path.exists()
     try:
-        counts = Storage(ledger_path).status_counts("boss")
+        counts = Storage(ledger_path).status_counts()
         ledger_note = f"rows={sum(counts.values())} by_status={counts or '{}'}"
     except (sqlite3.Error, OSError) as error:
         ledger_note = f"rows=? 读不到（{type(error).__name__}: {error}）"
@@ -519,6 +532,19 @@ def serve_bridge(cfg: Config, profile: Profile, port: int = 8765) -> None:
                 self.wfile.write(body)
             except BrokenPipeError:
                 pass
+
+        def _run_ai(
+            self, endpoint: str, operation: Callable[[], dict[str, Any]]
+        ) -> tuple[dict[str, Any], float]:
+            queued_at = time.monotonic()
+            with _AI_LOCK:
+                queue_wait = time.monotonic() - queued_at
+                if queue_wait >= 0.1:
+                    logger.info("bridge AI queue: endpoint=%s wait=%.1fs", endpoint, queue_wait)
+                started = time.monotonic()
+                result = operation()
+            result["queue_wait_seconds"] = round(queue_wait, 1)
+            return result, round(time.monotonic() - started, 1)
 
         def do_OPTIONS(self) -> None:
             self.send_response(204)
@@ -579,14 +605,15 @@ def serve_bridge(cfg: Config, profile: Profile, port: int = 8765) -> None:
                 self._send(200, result)
                 return
             if self.path == "/ai_score":
-                started = time.monotonic()
                 try:
-                    result = make_ai_score(cfg, profile, ai_client, payload, logger)
+                    result, elapsed = self._run_ai(
+                        "/ai_score",
+                        lambda: make_ai_score(cfg, profile, ai_client, payload, logger),
+                    )
                 except Exception as exc:
                     logger.warning("bridge ai_score failed: %s", exc)
                     self._send(500, {"ok": False, "error": str(exc), "ai_applied": False})
                     return
-                elapsed = round(time.monotonic() - started, 1)
                 result["elapsed"] = elapsed
                 logger.info(
                     "bridge ai_score: job_id=%s provider=%s applied=%s rule=%s fit=%s "
@@ -614,7 +641,6 @@ def serve_bridge(cfg: Config, profile: Profile, port: int = 8765) -> None:
                 str(job.get("title", ""))[:40],
                 str(job.get("company", ""))[:40],
             )
-            started = time.monotonic()
             key = cache_key(job)
             cached = _RESULT_CACHE.get(key)
             if cached is not None:
@@ -637,15 +663,20 @@ def serve_bridge(cfg: Config, profile: Profile, port: int = 8765) -> None:
                 self._send(200, result)
                 return
             try:
-                result = make_greeting(cfg, profile, ai_client, payload, logger)
+                result, elapsed = self._run_ai(
+                    "/ai_greeting",
+                    lambda: make_greeting(cfg, profile, ai_client, payload, logger),
+                )
             except Exception as exc:
                 logger.warning("bridge greeting failed: %s", exc)
                 self._send(500, {"ok": False, "error": str(exc)})
                 return
-            result["elapsed"] = round(time.monotonic() - started, 1)
+            result["elapsed"] = elapsed
             if len(_RESULT_CACHE) >= _RESULT_CACHE_MAX:
                 _RESULT_CACHE.pop(next(iter(_RESULT_CACHE)), None)
-            _RESULT_CACHE[key] = dict(result)
+            cached = dict(result)
+            cached["platform"] = str(job.get("platform") or "boss")
+            _RESULT_CACHE[key] = cached
             record_verdict(cfg, "greeting", job, result, logger)
             logger.info(
                 "bridge greeting: job_id=%s ok=%s source=%s len=%s score=%s/%s "

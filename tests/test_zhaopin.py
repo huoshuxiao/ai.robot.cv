@@ -1,0 +1,248 @@
+from __future__ import annotations
+
+import json
+import sqlite3
+from pathlib import Path
+
+from jobbot.adapters import ZhaopinAdapter
+from jobbot.adapters.boss import load_selectors
+from jobbot.adapters.zhaopin import parse_job_cards, parse_job_detail
+from jobbot.bridge import city_for_payload, job_from_payload, make_mark_sent
+from jobbot.cli import _login_cookie_present, _make_adapter, main
+from jobbot.extension_import import import_extension_results
+from jobbot.models import Job
+from jobbot.simulation import simulate_jobs
+from jobbot.storage import Storage
+
+SEARCH_HTML = """
+<div class="joblist-box__item">
+  <a class="joblist-box__iteminfo" href="/jobdetail/CCZP001J001.htm">
+    <span class="joblist-box__iteminfo__title">Java后端开发工程师</span>
+    <span class="company__title">大连智联样例科技</span>
+    <span class="joblist-box__iteminfo__salary">15-25K</span>
+    <span class="joblist-box__iteminfo__job">大连·甘井子区</span>
+    <span class="joblist-box__iteminfo__tag">3-5年</span>
+    <span class="joblist-box__iteminfo__tag">本科</span>
+  </a>
+</div>
+<div class="joblist-box__item">
+  <a class="joblist-box__iteminfo" href="/jobdetail/CCZP002J002.htm">
+    <span class="joblist-box__iteminfo__title">Java开发工程师</span>
+    <span class="company__title">北京智联样例网络</span>
+    <span class="joblist-box__iteminfo__salary">25-35K</span>
+    <span class="joblist-box__iteminfo__job">北京·海淀区</span>
+  </a>
+</div>
+"""
+
+DETAIL_HTML = """
+<div class="job-detail__title">Java后端开发工程师</div>
+<div class="company__title">大连智联样例科技</div>
+<div class="job-detail__salary">15-25K</div>
+<div class="job-detail__location">大连·甘井子区</div>
+<div class="job-detail__tags"><li>Spring Boot</li><li>MySQL</li></div>
+<div class="describtion__detail-content">负责 Java 后端服务开发，使用 Spring Boot、MySQL、Redis。</div>
+"""
+
+
+def test_zhaopin_card_and_detail_parse(cfg):
+    selectors = load_selectors(cfg.platform("zhaopin").selectors)
+    jobs = parse_job_cards(SEARCH_HTML, "zhaopin", selectors)
+    assert [job.job_id for job in jobs] == ["CCZP001J001", "CCZP002J002"]
+    assert jobs[0].company == "大连智联样例科技"
+    assert jobs[0].salary == "15-25K"
+    assert jobs[0].location == "大连·甘井子区"
+    assert jobs[0].tags == ["3-5年", "本科"]
+    detailed = parse_job_detail(DETAIL_HTML, jobs[0], selectors)
+    assert "Spring Boot" in detailed.description
+    assert "Spring Boot" in detailed.tags and "MySQL" in detailed.tags
+    assert detailed.url.endswith("CCZP001J001.htm")
+
+
+def test_zhaopin_adapter_factory_does_not_start_browser(cfg, profile):
+    adapter = _make_adapter(cfg, profile, "zhaopin", headless=True)
+    assert isinstance(adapter, ZhaopinAdapter)
+    assert adapter.platform.name == "zhaopin"
+    assert adapter.selectors["search_url"].startswith("https://sou.zhaopin.com/")
+
+
+def test_zhaopin_login_cookie_uses_configured_host(tmp_path, cfg):
+    profile_dir = tmp_path / "profile"
+    db = profile_dir / "Default" / "Network" / "Cookies"
+    db.parent.mkdir(parents=True)
+    with sqlite3.connect(db) as conn:
+        conn.execute("CREATE TABLE cookies (host_key TEXT, name TEXT)")
+        conn.execute("INSERT INTO cookies VALUES ('.zhaopin.com', 'at')")
+    assert _login_cookie_present(
+        profile_dir, "zhaopin", cfg.platform("zhaopin").selectors
+    )
+    with sqlite3.connect(db) as conn:
+        conn.execute("DELETE FROM cookies")
+        conn.execute("INSERT INTO cookies VALUES ('www.zhipin.com', 'zp_token')")
+    assert not _login_cookie_present(
+        profile_dir, "zhaopin", cfg.platform("zhaopin").selectors
+    )
+
+
+def test_simulate_zhaopin_cli_uses_selected_platform(tmp_cfg, tmp_profile, capsys):
+    fixture = tmp_cfg.root / "examples" / "zhaopin_simulation_jobs.json"
+    storage = Storage(tmp_cfg.storage.db)
+    before = storage.status_counts("zhaopin")
+    code = main([
+        "--config", str(tmp_cfg.path), "simulate", "--platform", "zhaopin",
+        "--fixture", str(fixture), "--limit", "10",
+    ])
+    out = capsys.readouterr().out
+    assert code == 0, out
+    assert "平台 zhaopin" in out
+    assert "未写入投递台账" in out
+    assert storage.status_counts("zhaopin") == before
+    reports = sorted((tmp_cfg.root / "simulations").glob("sim-*.json"))
+    assert reports
+    result = json.loads(reports[-1].read_text(encoding="utf-8"))
+    assert result["platform"] == "zhaopin"
+    assert result["simulated"] is True
+    assert {item["job"]["job_id"] for item in result["selected"]} == {
+        "CCZP001J001", "CCZP002J002"
+    }
+    reasons = {item["job_id"]: item["reason"] for item in result["skipped"]}
+    assert "同公司同职位" in reasons["CCZP003J003"]
+    assert "薪资" in reasons["CCZP004J004"]
+    assert "驻外" in reasons["CCZP005J005"] or "日本" in reasons["CCZP005J005"]
+    assert "学历" in reasons["CCZP006J006"] or "外语" in reasons["CCZP006J006"]
+
+
+def test_simulation_platform_quota_is_isolated(tmp_cfg, tmp_profile):
+    storage = Storage(tmp_cfg.storage.db)
+    job = Job(
+        platform="boss", job_id="same-id", title="Java后端开发工程师",
+        company="同岗公司", salary="15-25K", location="大连",
+        description="负责 Java 后端开发，使用 Spring Boot、MySQL、Redis。",
+        tags=["Java", "Spring Boot"], raw={"search_city": "大连"},
+    )
+    storage.record_planned(job, 90, "hi", "boss-run")
+    storage.mark_sent("boss", job.job_id)
+    zhaopin_job = Job.from_dict({**job.__dict__, "platform": "zhaopin"})
+    result = simulate_jobs(
+        tmp_cfg, tmp_profile, storage, [zhaopin_job], limit=1, platform_name="zhaopin"
+    )
+    assert result["platform"] == "zhaopin"
+    assert [item["job"]["job_id"] for item in result["selected"]] == ["same-id"]
+
+
+def test_bridge_payload_platform_city_and_ledger_are_isolated(tmp_cfg, tmp_profile):
+    payload = {
+        "platform": "zhaopin",
+        "job": {
+            "id": "same-id", "platform": "zhaopin", "title": "Java后端开发工程师",
+            "company": "同岗公司", "salary": "15-25K", "area": "大连",
+            "description": "负责 Java 后端开发，使用 Spring Boot、MySQL、Redis。",
+            "tags": ["Java", "Spring Boot"], "searchCity": "大连",
+        },
+    }
+    job = job_from_payload(payload)
+    assert job.platform == "zhaopin"
+    assert city_for_payload(tmp_cfg, payload) == "大连"
+    storage = Storage(tmp_cfg.storage.db)
+    boss_job = Job.from_dict({**job.__dict__, "platform": "boss"})
+    storage.record_planned(boss_job, 90, "hi", "boss-run")
+    storage.mark_sent("boss", boss_job.job_id)
+    result = make_mark_sent(tmp_cfg, {**payload, "score": 80, "run": "zp-run"}, logger=None)
+    assert result["ok"] is True
+    assert storage.get("zhaopin", "same-id")["status"] == "sent"
+    assert storage.get("boss", "same-id")["status"] == "sent"
+
+
+def test_extension_import_uses_selected_platform(tmp_cfg):
+    storage = Storage(tmp_cfg.storage.db)
+    payload = {
+        "run": "zp-import",
+        "records": [{
+            "status": "sent",
+            "job": {"id": "zp-import-1", "title": "Java开发工程师", "company": "智联公司"},
+        }],
+    }
+    counts = import_extension_results(storage, payload, "zhaopin")
+    assert counts["sent"] == 1
+    assert storage.get("zhaopin", "zp-import-1")["status"] == "sent"
+    assert storage.get("boss", "zp-import-1") is None
+
+
+def test_zhaopin_extension_matches_search_root(tmp_cfg):
+    root = Path(__file__).resolve().parents[1]
+    manifest = json.loads((root / "extension" / "manifest.json").read_text(encoding="utf-8"))
+    content = (root / "extension" / "content.js").read_text(encoding="utf-8")
+    assert manifest["version"] == "0.5.58"
+    assert "offscreen" in manifest["permissions"]
+    assert "https://i.zhaopin.com/*" in manifest["host_permissions"]
+    assert "https://i.zhaopin.com/im*" in manifest["content_scripts"][0]["matches"]
+    assert "scripting" in manifest["permissions"]
+    assert "https://sou.zhaopin.com/*" in manifest["content_scripts"][0]["matches"]
+    assert "https://www.zhaopin.com/jobs/*" in manifest["content_scripts"][0]["matches"]
+    assert any(block.get("world") == "MAIN" and block.get("js") == ["zhaopin.js"]
+               for block in manifest["content_scripts"])
+    assert 'location.pathname === "/"' in content
+    assert 'card.getAttribute("data-jobbot-job")' in content
+    assert 'card.hasAttribute("data-jobbot-job")' in content
+    assert ".summary-planes__prechat" in content
+    assert "const numeric = match[1].match(/J(\\d+)$/);" in content
+    assert "autoSendCanResume" in content
+    assert 'params.get("jobbot_exclude_companies")' in content
+    assert "companyExclusionHit(job, state.excludeCompanies || [])" in content
+    assert "公司名命中排除词" in content
+    assert "zhaopinSendConfirmed" in content
+    assert ".im-message__bubble--me .im-msg-text" in content
+    assert "document.body.innerText.includes(snippet)" not in content
+    assert ".deliver-greeting-modal" in content
+    assert "sendButton.disabled" in content
+    assert "requestAiResult" in content
+    assert "jobbotAiTransport" in content
+    background = (root / "extension" / "background.js").read_text(encoding="utf-8")
+    assert "ensureOffscreen" in background
+    assert "chrome.offscreen.createDocument" in background
+    assert "startAiResult" in background
+    assert "offscreen_ai_result" in background
+    assert "jobbotAiResult:" in background
+    assert (root / "extension" / "offscreen.html").exists()
+    assert "chrome.runtime.onMessage" in (root / "extension" / "offscreen.js").read_text(encoding="utf-8")
+    assert "offscreen_ai_result" in (root / "extension" / "offscreen.js").read_text(encoding="utf-8")
+
+
+def test_zhaopin_send_confirmation_requires_own_bubble(root):
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if node is None:
+        import pytest
+        pytest.skip("node 不可用")
+    content = (root / "extension" / "content.js").read_text(encoding="utf-8")
+    body = content.split("// BEGIN zhaopinSendConfirmation", 1)[1].split(
+        "// END zhaopinSendConfirmation", 1
+    )[0]
+    script = f"""
+      const greeting = "我是孙文昆，看到贵司要做Java后端开发及系统迁移。";
+      let bubbles = [];
+      const qa = (selector) => selector.includes(".im-message__bubble--me") ? bubbles : [];
+      const text = (el) => el.textContent;
+      {body}
+      if (zhaopinSendConfirmed(greeting)) throw new Error("输入框正文被误判为已发送");
+      bubbles = [{{textContent: greeting}}];
+      if (!zhaopinSendConfirmed(greeting)) throw new Error("真实本人气泡未确认");
+      console.log("ZHAOPIN_CONFIRM_TEETH=2 RED=0");
+    """
+    result = subprocess.run([node, "-e", script], text=True, capture_output=True)
+    assert result.returncode == 0, result.stderr
+    assert "RED=0" in result.stdout
+
+
+def test_zhaopin_plan_url_uses_zhaopin_search_template(tmp_cfg, capsys):
+    code = main([
+        "--config", str(tmp_cfg.path), "plan-url", "--platform", "zhaopin",
+        "--run", "zp-url", "--port", "9876",
+    ])
+    out = capsys.readouterr().out.strip().splitlines()[-1]
+    assert code == 0
+    assert out.startswith("https://sou.zhaopin.com/?jl=")
+    assert "jobbot_run=zp-url" in out and "jobbot_bridge_port=9876" in out
+    assert "jobbot_exclude_companies=" in out

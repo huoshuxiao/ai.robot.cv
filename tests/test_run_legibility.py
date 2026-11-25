@@ -225,7 +225,7 @@ def test_main_wrapper_logs_start_and_end_on_every_exit_path(tmp_path, monkeypatc
     档 = importlib.util.spec_from_file_location("sj_time", ROOT / "start_jobbot.py")
     模 = importlib.util.module_from_spec(档)
     档.loader.exec_module(模)
-    monkeypatch.setattr(模, "_login_cookie_present", lambda p: False)
+    monkeypatch.setattr(模, "_login_cookie_present", lambda *args: False)
     import sys
     # 配置用仓库里那份真的：`main()` 第一关就是读配置与登录态，登录态被 monkeypatch 成 False ⇒ 提前 return，
     # 但 `[时间] 开始/结束` 那两行必须照样落下（这正是把计时放在 finally 的唯一理由）

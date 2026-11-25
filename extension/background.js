@@ -51,72 +51,6 @@ async function scoreJob(job) {
   }
 }
 
-async function aiScore(job) {
-  const started = Date.now();
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 2060000);
-  try {
-    const response = await fetch(await bridgeUrl("/ai_score"), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      signal: controller.signal,
-      body: JSON.stringify({ job }),
-    });
-    const data = await response.json();
-    return { ...data, elapsed: data.elapsed ?? (Date.now() - started) / 1000 };
-  } catch (error) {
-    return { ok: false, error: String(error), ai_applied: false, elapsed: (Date.now() - started) / 1000 };
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-async function aiGreeting(job) {
-  const started = Date.now();
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 2060000);
-  try {
-    const response = await fetch(await bridgeUrl("/ai_greeting"), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      signal: controller.signal,
-      body: JSON.stringify({ job }),
-    });
-    const data = await response.json();
-    if (!response.ok || !data.ok) {
-      // A 档（11-16 用户选）：模板回退时桥给的是 ok:false + 正文（source=template）。
-      // 以前这里只回 error，把正文丢了 ⇒ content.js 判 greeting-null、整条候选不进 results，
-      // 五道守卫每判回一条模板就少一个可发候选。现在把正文/来源/分数原样透传，让扩展自己决定。
-      return {
-        ok: false,
-        error: data.error || `bridge HTTP ${response.status}`,
-        greeting: data.greeting || "",
-        source: data.source || "",
-        score: data.score,
-        minScore: data.min_score,
-        passed: data.passed,
-        risks: data.risks || [],
-        reject_reason: data.reject_reason || "",
-        elapsed: Date.now() - started,
-      };
-    }
-    return {
-      ok: true,
-      greeting: data.greeting,
-      source: data.source,
-      score: data.score,
-      minScore: data.min_score,
-      passed: data.passed,
-      risks: data.risks || [],
-      elapsed: Date.now() - started,
-    };
-  } catch (error) {
-    return { ok: false, error: String(error), elapsed: Date.now() - started };
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 async function download(filename, content, mime) {
   const url =
     `data:${mime || "application/json"};charset=utf-8,` + encodeURIComponent(content);
@@ -124,17 +58,67 @@ async function download(filename, content, mime) {
   return { ok: true, filename };
 }
 
+async function ensureOffscreen() {
+  if (!(await chrome.offscreen.hasDocument())) {
+    await chrome.offscreen.createDocument({
+      url: "offscreen.html",
+      reasons: ["WORKERS"],
+      justification: "Run long local AI requests outside the service worker lifetime",
+    });
+  }
+}
+
+async function startAiResult(message, sendResponse) {
+  const requestId = message.requestId || `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  try {
+    await ensureOffscreen();
+    await chrome.runtime.sendMessage({
+      type: "offscreen_ai_request",
+      requestId,
+      endpoint: message.type,
+      job: message.job,
+      port: Number(message.port) || 8765,
+    });
+    sendResponse({ ok: true, started: true, requestId });
+  } catch (error) {
+    sendResponse({ ok: false, error: String(error), requestId });
+  }
+}
+
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  if (message.type === "ai_greeting") {
-    aiGreeting(message.job).then(sendResponse);
+  if (message.type === "offscreen_ai_result") {
+    chrome.storage.local.set({
+      [`jobbotAiResult:${message.requestId}`]: { ...message.result, done: true },
+    }).then(() => sendResponse({ ok: true }))
+      .catch((error) => sendResponse({ ok: false, error: String(error) }));
+    return true;
+  }
+  if (message.type === "ai_greeting" || message.type === "ai_score") {
+    startAiResult(message, sendResponse);
+    return true;
+  }
+  if (message.type === "ensure_offscreen") {
+    ensureOffscreen()
+      .then(() => sendResponse({ ok: true }))
+      .catch((error) => sendResponse({ ok: false, error: String(error) }));
+    return true;
+  }
+  if (message.type === "zhaopin_extract") {
+    const tabId = sender.tab && sender.tab.id;
+    if (tabId === undefined) {
+      sendResponse({ ok: false, error: "missing tab id" });
+      return false;
+    }
+    chrome.scripting.executeScript({ target: { tabId }, world: "MAIN", files: ["zhaopin.js"] })
+      .then(() => sendResponse({ ok: true }))
+      .catch((error) => sendResponse({ ok: false, error: String(error) }));
     return true;
   }
   if (message.type === "score_job") {
-    scoreJob(message.job).then(sendResponse);
-    return true;
-  }
-  if (message.type === "ai_score") {
-    aiScore(message.job).then(sendResponse);
+    ensureOffscreen()
+      .then(() => scoreJob(message.job))
+      .then(sendResponse)
+      .catch((error) => sendResponse({ ok: false, error: String(error) }));
     return true;
   }
   if (message.type === "mark_sent") {

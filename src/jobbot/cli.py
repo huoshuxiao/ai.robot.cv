@@ -21,6 +21,7 @@ from .adapters import (
     LoginRequired,
     RiskControlDetected,
     SelectorError,
+    ZhaopinAdapter,
 )
 from .adapters.boss import LOGIN_COOKIES, load_selectors
 from .ai import AIClient
@@ -69,6 +70,8 @@ def _make_adapter(
         return FixtureAdapter(*common, jobs_path=fixture)
     if pc.name == "boss":
         return BossAdapter(*common, headless=headless, debug_dir=cfg.storage.debug_dir)
+    if pc.name == "zhaopin":
+        return ZhaopinAdapter(*common, headless=headless, debug_dir=cfg.storage.debug_dir)
     raise ConfigError(f"平台 {pc.name} 尚未实现适配器")
 
 
@@ -258,6 +261,7 @@ def cmd_doctor(args, cfg: Config, profile: Profile) -> int:
             )
     print(f"关键词：{'、'.join(cfg.search.keywords)}")
     print(f"排除词：{'、'.join(cfg.search.exclude_keywords) or '无'}")
+    print(f"排除公司：{'、'.join(cfg.search.exclude_companies) or '无'}")
     print(
         f"最低分：{cfg.defaults.min_score}　"
         f"发送间隔：{cfg.defaults.min_interval_seconds}-{cfg.defaults.max_interval_seconds}s"
@@ -328,7 +332,7 @@ def cmd_doctor(args, cfg: Config, profile: Profile) -> int:
     if not browser_ok:
         print("提示：运行 `playwright install chromium`，或设置 JOBBOT_CHROMIUM 指向本机 Chrome/Chromium")
 
-    pc = cfg.platform()
+    pc = cfg.platform(args.platform)
     if pc.user_data_dir:
         holders = find_profile_instances(pc.user_data_dir)
         if holders:
@@ -346,7 +350,7 @@ def cmd_doctor(args, cfg: Config, profile: Profile) -> int:
 
     print("\n== 登录 ==")
     if args.live:
-        pc = cfg.platform("boss" if "boss" in cfg.platforms else None)
+        pc = cfg.platform(args.platform)
         adapter = _make_adapter(cfg, profile, pc.name, headless=False)
         try:
             logged_in = adapter.check_login()
@@ -360,7 +364,18 @@ def cmd_doctor(args, cfg: Config, profile: Profile) -> int:
     return EXIT_OK if browser_ok else EXIT_CONFIG
 
 
-def _login_cookie_present(profile_dir: Path) -> bool:
+def _login_cookie_present(
+    profile_dir: Path, platform_name: str = "boss", selectors_path: Path | None = None
+) -> bool:
+    host = "zhipin" if platform_name == "boss" else "zhaopin"
+    names = set(LOGIN_COOKIES) if platform_name == "boss" else {"at", "uid"}
+    if selectors_path:
+        selectors = load_selectors(selectors_path)
+        login = selectors.get("login") or {}
+        host = str(login.get("host") or host)
+        configured_names = login.get("cookie_names")
+        if configured_names:
+            names = set(configured_names)
     databases = (
         profile_dir / "Default" / "Cookies",
         profile_dir / "Default" / "Network" / "Cookies",
@@ -372,13 +387,13 @@ def _login_cookie_present(profile_dir: Path) -> bool:
             conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=2)
             try:
                 rows = conn.execute(
-                    "SELECT name FROM cookies WHERE host_key LIKE '%zhipin%'"
+                    "SELECT name FROM cookies WHERE host_key LIKE ?", (f"%{host}%",)
                 ).fetchall()
             finally:
                 conn.close()
         except sqlite3.Error:
             continue
-        if {row[0] for row in rows} & set(LOGIN_COOKIES):
+        if {row[0] for row in rows} & names:
             return True
     return False
 
@@ -386,10 +401,10 @@ def _login_cookie_present(profile_dir: Path) -> bool:
 def _manual_login(platform, timeout: int) -> int:
     profile_dir = platform.user_data_dir
     if profile_dir is None:
-        print("boss 平台缺少 user_data_dir 配置", file=sys.stderr)
+        print(f"{platform.name} 平台缺少 user_data_dir 配置", file=sys.stderr)
         return EXIT_CONFIG
     profile_dir.mkdir(parents=True, exist_ok=True)
-    if _login_cookie_present(profile_dir):
+    if _login_cookie_present(profile_dir, platform.name, platform.selectors):
         print("当前已是登录状态，无需重复登录。")
         return EXIT_OK
 
@@ -408,13 +423,13 @@ def _manual_login(platform, timeout: int) -> int:
         "--no-default-browser-check",
         login_url,
     ]
-    print("已用系统 Chromium 打开 BOSS 登录页（不经 Playwright）。")
-    print("请扫码登录；若出现安全验证请人工完成。登录成功后关闭浏览器窗口。")
+    print(f"已用系统 Chromium 打开 {platform.name} 登录页（不经 Playwright）。")
+    print("请完成登录；若出现安全验证请人工处理。登录成功后关闭浏览器窗口。")
     subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        if _login_cookie_present(profile_dir):
+        if _login_cookie_present(profile_dir, platform.name, platform.selectors):
             print("登录成功，登录态已保存。请关闭登录浏览器后再运行 jobbot plan。")
             return EXIT_OK
         time.sleep(2)
@@ -424,9 +439,6 @@ def _manual_login(platform, timeout: int) -> int:
 
 def cmd_login(args, cfg: Config, profile: Profile) -> int:
     pc = cfg.platform(args.platform)
-    if pc.name != "boss":
-        print(f"平台 {pc.name} 暂不支持扫码登录。", file=sys.stderr)
-        return EXIT_CONFIG
     return _manual_login(pc, args.timeout)
 
 
@@ -485,6 +497,7 @@ def build_plan_url(
         "jobbot_keywords": ",".join(keywords),
         "jobbot_limit": str(limit if limit is not None else pc.limit_per_run),
         "jobbot_exclude": ",".join(cfg.search.exclude_keywords),
+        "jobbot_exclude_companies": ",".join(cfg.search.exclude_companies),
         "jobbot_exclude_title": ",".join(cfg.search.exclude_title),
         "jobbot_dedupe_days": str(cfg.defaults.dedupe_window_days),
         "jobbot_title_keywords": ",".join(cfg.search.title_keywords),
@@ -515,6 +528,8 @@ def cmd_plan_url(args, cfg: Config, profile: Profile) -> int:
               + (f"（本次被 --limit {args.limit} 覆盖）" if args.limit is not None else ""),
               file=sys.stderr)
         print(f"  jobbot_exclude         ← search.exclude_keywords（{len(cfg.search.exclude_keywords)} 条）",
+              file=sys.stderr)
+        print(f"  jobbot_exclude_companies ← search.exclude_companies（{len(cfg.search.exclude_companies)} 条）",
               file=sys.stderr)
         print(f"  jobbot_exclude_title   ← search.exclude_title（{len(cfg.search.exclude_title)} 条）",
               file=sys.stderr)
@@ -660,7 +675,7 @@ def cmd_demo(args, cfg: Config, profile: Profile) -> int:
         defaults=replace(cfg.defaults, min_interval_seconds=0.0, max_interval_seconds=0.0),
         ai=replace(cfg.ai, enabled=False),
     )
-    pc = demo_cfg.platform("boss" if "boss" in demo_cfg.platforms else None)
+    pc = demo_cfg.platform(args.platform)
     storage = Storage(storage_cfg.db)
     adapter = FixtureAdapter(
         pc, demo_cfg.search, demo_cfg.defaults, profile, logger, jobs_path=example
@@ -703,6 +718,8 @@ def cmd_simulate(args, cfg: Config, profile: Profile) -> int:
     from .models import Job
     from .simulation import simulate_jobs, write_simulation
 
+    platform_name = args.platform or "boss"
+    pc = cfg.platform(platform_name)
     path = Path(args.fixture).expanduser()
     if not path.is_file():
         print(f"模拟夹具不存在：{path}", file=sys.stderr)
@@ -716,7 +733,7 @@ def cmd_simulate(args, cfg: Config, profile: Profile) -> int:
     jobs = []
     for item in items:
         item = dict(item)
-        item.setdefault("platform", cfg.platform("boss").name)
+        item["platform"] = pc.name
         try:
             jobs.append(Job.from_dict(item))
         except TypeError:
@@ -729,6 +746,7 @@ def cmd_simulate(args, cfg: Config, profile: Profile) -> int:
         jobs,
         limit=args.limit,
         window_days=args.window_days,
+        platform_name=platform_name,
     )
     print(
         f"模拟测试（不发送）：平台 {result['platform']}，城市 "
@@ -768,7 +786,7 @@ def cmd_import_extension(args, cfg: Config, profile: Profile) -> int:
         return EXIT_CONFIG
     storage = Storage(cfg.storage.db)
     try:
-        counts = import_extension_file(storage, path)
+        counts = import_extension_file(storage, path, args.platform)
     except (ValueError, json.JSONDecodeError) as exc:
         print(f"导入失败：{exc}", file=sys.stderr)
         return EXIT_CONFIG
@@ -806,6 +824,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     p = sub.add_parser("doctor", help="自检配置、浏览器、登录态")
+    p.add_argument("--platform", default=None)
     p.add_argument("--live", action="store_true", help="打开浏览器检查登录态")
     p.add_argument("--ai-test", action="store_true", help="实际调用一次 AI 并报告延迟")
     p.set_defaults(func=cmd_doctor)
@@ -856,6 +875,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_backfill_area)
 
     p = sub.add_parser("demo", help="离线跑通全流水线（不联网）")
+    p.add_argument("--platform", default=None)
     p.set_defaults(func=cmd_demo)
 
     p = sub.add_parser("bridge", help="启动浏览器扩展的本地 AI 桥")
@@ -863,10 +883,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_bridge)
 
     p = sub.add_parser("import-extension", help="导入扩展发送结果到主台账")
+    p.add_argument("--platform", default="boss")
     p.add_argument("--file", required=True, help="jobbot-auto-send-result.json")
     p.set_defaults(func=cmd_import_extension)
 
     p = sub.add_parser("simulate", help="模拟投递（不发送、不写台账）")
+    p.add_argument("--platform", default=None)
     p.add_argument(
         "--fixture",
         default="examples/simulation_jobs.json",

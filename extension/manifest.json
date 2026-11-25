@@ -1,14 +1,19 @@
 {
   "manifest_version": 3,
   "name": "jobbot assistant",
-  "version": "0.5.32",
-  "description": "BOSS real-browser assistant for jobbot",
+  "version": "0.5.58",
+  "description": "BOSS and Zhaopin real-browser assistant for jobbot",
   "permissions": [
     "storage",
-    "downloads"
+    "downloads",
+    "scripting",
+    "offscreen"
   ],
   "host_permissions": [
     "https://www.zhipin.com/*",
+    "https://www.zhaopin.com/*",
+    "https://i.zhaopin.com/*",
+    "https://sou.zhaopin.com/*",
     "http://127.0.0.1:11434/*",
     "http://127.0.0.1:8765/*"
   ],
@@ -19,7 +24,11 @@
     {
       "matches": [
         "https://www.zhipin.com/web/geek/*",
-        "https://www.zhipin.com/job_detail/*"
+        "https://www.zhipin.com/job_detail/*",
+        "https://www.zhaopin.com/jobdetail/*",
+        "https://www.zhaopin.com/jobs/*",
+        "https://i.zhaopin.com/im*",
+        "https://sou.zhaopin.com/*"
       ],
       "js": [
         "profile.js",
@@ -29,6 +38,17 @@
         "panel.css"
       ],
       "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://www.zhaopin.com/jobs/*",
+        "https://sou.zhaopin.com/*"
+      ],
+      "js": [
+        "zhaopin.js"
+      ],
+      "run_at": "document_idle",
+      "world": "MAIN"
     },
     {
       "matches": [

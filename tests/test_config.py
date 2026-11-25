@@ -28,7 +28,7 @@ def test_goal_alignment(cfg, profile):
     goal_limit = int(
         re.search(
             r"^-\s*(\d+)\s*$",
-            _goal_section(goal, "### 每个平台每个轮次简历发送的数量"),
+            _goal_section(goal, "### 每个轮次简历发送的数量"),
             re.M,
         ).group(1)
     )
@@ -38,6 +38,10 @@ def test_goal_alignment(cfg, profile):
     assert pc.enabled
     assert {city.name for city in pc.search_cities} <= goal_cities
     assert 0 < pc.limit_per_run <= goal_limit
+    zhaopin = cfg.platform("zhaopin")
+    assert zhaopin.enabled
+    assert {city.name for city in zhaopin.search_cities} <= goal_cities
+    assert 0 < zhaopin.limit_per_run <= goal_limit
     assert cfg.defaults.dedupe_window_days == 7
     assert profile.name == "孙文昆"
     assert profile.years_experience == 21
@@ -359,3 +363,16 @@ def test_exclude_keywords_in_jd_ships_and_parses(cfg):
 def test_exclude_keywords_in_jd_can_be_narrowed(mutate_cfg):
     cfg = mutate_cfg(lambda d: d["search"].__setitem__("exclude_keywords_in_jd", ["长期驻外"]))
     assert cfg.search.exclude_keywords_in_jd == ("长期驻外",)
+
+
+def test_excluded_companies_ship_and_parse(cfg):
+    assert "科悦国际" in cfg.search.exclude_companies
+
+
+def test_excluded_companies_default_empty_and_strip_values(mutate_cfg):
+    missing = mutate_cfg(lambda d: d["search"].pop("exclude_companies", None))
+    assert missing.search.exclude_companies == ()
+    configured = mutate_cfg(
+        lambda d: d["search"].__setitem__("exclude_companies", [" 科悦国际 ", ""])
+    )
+    assert configured.search.exclude_companies == ("科悦国际",)

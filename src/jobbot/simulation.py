@@ -23,8 +23,9 @@ def simulate_jobs(
     jobs: list[Job],
     limit: int | None = None,
     window_days: int | None = None,
+    platform_name: str = "boss",
 ) -> dict[str, Any]:
-    pc = cfg.platform("boss")
+    pc = cfg.platform(platform_name)
     window = window_days if window_days is not None else cfg.defaults.dedupe_window_days
     run_limit = pc.limit_per_run if limit is None else max(0, int(limit))
     candidates: list[dict[str, Any]] = []

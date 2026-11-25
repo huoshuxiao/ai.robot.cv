@@ -4,6 +4,64 @@
 > 口径标签：**[平台实跑]** = 在 BOSS 站内真跑；**[本机实跑]** = 只到本机 / 离线夹具 / 本地模型，没有上平台。
 > 搬家记录：README.md 第 9 节「验证状态」的条目原样移到本文件末尾「验证状态（自 README.md 第 9 节搬入）」一节，字句未改（仅一处方向措辞修正，见 2026-11-02 条目）。
 
+## 2026-11-25 BOSS AI 排队修复 + 智联确认修复 + 双平台发送收官
+
+- **BOSS 根因**：Ollama 事故窗口 `n_slots=1`。BOSS 请求 22:15:04 到达，直到 22:19:20 智联精排释放槽才真正开始，22:20:04 被 300 秒总超时取消；自动重试又在 22:23:49 智联招呼语释放槽后才开始，22:25:04 再次取消。排队分别约 256 秒、225 秒，实际推理只有约 44 秒、75 秒；上下文 1267/1259 token 均低于 6144，`truncated=0`，无 OOM/服务重启。同岗脱离并发后本地重放 196.8 秒成功（rule=80 / fit=75 / merged=77）。
+- **AI 修复**：桥内把 `/ai_score` 与 `/ai_greeting` 放进同一把锁，单槽 Ollama 不再排队；排队等待单独记为 `queue_wait_seconds`，不占 300 秒传输超时。`score_job` 仅在解析失败时重试，传输超时不再自动重发。实跑证据：BOSS 精排 207.8 秒成功，智联精排实际排队 35.0 秒；BOSS 招呼语排队 112.3 秒、智联精排排队 75.5 秒，均成功。
+- **智联误报修复**：用户现场指出 AI 招呼语未发。截图与 DOM 证实旧 `waitForMessage` 用 `document.body.innerText.includes(snippet)`，把输入框正文误判为本人气泡，23:22:59 的 `sent/mark_sent` 是假阳性。扩展升 `0.5.58`，智联只认 `.im-message__bubble--me .im-msg-text`；输入框正文不再算发送成功。23:35 用真实 `.im-sender__send-btn` 补发，输入框清空、本人气泡出现“送达”，台账时间已按平台分钟时间戳校正。
+- **发送结果**：智联 `zhaopin1795618953` 1/1（爱丽思（中国）集团 / Java全栈工程师，75 分，67 字）；BOSS `boss1795618953` 3/3（揽亿科技 77 分/75 字、中铁十九局矿业公司 65 分/83 字、某大型知名计算机软件公司 83 分/80 字）。两平台截图均见本人气泡，台账 `status=sent / error=extension:auto_send`；BOSS 审计 F 无闸外发送、I 缺口 0，智联校正发送状态后 F/I 同样通过。
+- 日报已刷新：今日全部 9、BOSS 7、智联 2；生产台账 355 行（sent=354 / skipped=1）。全量 `pytest` 退出码 0、收集 **417**，`ruff`、扩展脚本 `node --check`、`git diff --check` 通过；智联确认纯函数正负例 2/2。
+- 证据 sha256：桥日志 `dbab4b53…c25`、BOSS 重放 `c538ef04…597`、智联纠正 `1bf18fe9…c6`、BOSS 截图 `78acf61d…8fb`、智联截图 `f4847677…e1`、BOSS 审计 `b5c1925a…779`、智联审计 `df1089ef…c5`、台账 `d0820f67…ef`。未提交、未 push。
+- 未查/异常：BOSS 三条发送记录时间为 23:42:41/47/53，虽状态写明 20–45 秒间隔，实际记录仅隔 6 秒；本批未改发送间隔链路，不声称间隔已验证。扩展智联原发送状态时间未改写，审计使用另存的校正 JSON；台账已校正。
+
+## 2026-11-25 公司名排除（科悦国际）
+
+- `config/config.yaml` 新增 `search.exclude_companies: [科悦国际]`；配置模型新增同名字段，缺省为空，自动计划 URL 新增 `jobbot_exclude_companies`，`doctor/plan-url --explain` 显示来源与条数。
+- 规则评分只匹配公司名，不匹配职位标题、标签或 JD；采用忽略空白/大小写的子串匹配，因此「科悦国际」与「上海科悦国际科技有限公司」都拦下，「科悦科技」不误杀。命中返回 `score=0 / skipped=True / passed=False`，原因「公司名命中排除词『科悦国际』，主动跳过」；AI 精排在模型调用前早退。
+- 扩展 `0.5.57` 在卡片预筛阶段先查公司排除项，避免无效岗位进入详情、评分和招呼语；新 run 从 YAML 带入，旧 run 不偷偷改口径。BOSS 与智联的计划 URL 共用这套配置。
+- 回归：新增配置、规则评分、桥评分/精排早退、计划 URL、扩展接线测试；全量 `pytest` 退出码 0、收集 **414**，`ruff`、四个扩展脚本 `node --check`、`git diff --check` 通过。扩展纯函数正负例 4/4；生产配置现读「科悦国际」和带后缀公司均 `skipped=True / score=0`，「科悦科技」`skipped=False / score=75`。
+- 本批只做本地验证，未平台搜索、未发送；现有长跑桥仍持有旧配置，下一场需重启桥后再起新 run 才会加载公司排除项。未提交、未 push。
+
+## 2026-11-25 公司名排除双平台发送（AI 失败中止，未发送）
+
+- 按用户批准的执行计划，先核验旧桥 PID `69174`（启动于 12:29:13，早于本批代码/配置）后仅 TERM 该进程；22:14:23 启动 `boss1795616064` 与 `zhaopin1795616064`，命令为 `.venv/bin/python -u start_jobbot.py --platform boss,zhaopin --limit 10 --send --no-cleanup`。新桥 PID `171885`，`/health` 为 local / qwen2.5:7b；两平台扩展均现读 `0.5.57`、`excludeCompanies=['科悦国际']`。
+- 智联 `40787263505` 精排 rule=66 / fit=75 / merged=71，AI 招呼语 54 字；BOSS `67e4646ceb852c830n173N69ElNY` 首次精排 300 秒超时，第二次仍在 600.2 秒后返回 `applied=False / passed=False / error=AI 精排未返回有效结果`。按计划不重跑，精确停止本场 worker、runner 与双平台浏览器，后台退出码 143；新桥保留运行。
+- 停机后 BOSS 计划 `active=false / results=0 / error=AI 精排失败…`；智联计划 `active=true / results=1 / handled=39`，未收官。两平台均无本场 run 的发送状态；智联读到的历史发送状态属于 `boss1795536588`，不参与本场判断。桥日志 `/mark_sent` 0 次，台账仍 351 行（sent=350 / skipped=1），本场 run 行 0，日报哈希未变，Downloads 无 `jobbot-*.json`。
+- 两份 `audit_run` 虽 EXIT=0，但 BOSS `records` 不可读、智联发送状态为历史跨 run 快照，均不作为本场发送通过证据。中止证据：`data/verify-20261125-company-exclusion-abort.json`；桥日志 sha256 `db52c884…992`、发送日志 `03f2b704…778`、台账 `1d3967dc…d77b`。未提交、未 push。
+
+## 2026-11-25 多平台并行调度（双平台只计划实测完成）
+
+- `AGENTS.md` 现文已包含“多平台并行”与智联招聘；`start_jobbot.py` 缺省选择 `config.yaml` 中全部启用平台，`--platform boss,zhaopin` 可选择子集。每个平台由独立进程、浏览器 profile 和扩展存储运行，共用本地桥与 SQLite 台账，父进程统一汇总、逐平台审计、日报和下载清理。
+- 并行调度新增回归：默认全平台、逗号子集、禁用平台拒绝、worker 使用自身 profile 存储、重载后忽略旧错误快照、单平台失败不被另一平台成功掩盖。全量 `pytest` 退出码 0、收集 **409**；`ruff`、全部扩展脚本 `node --check`、`git diff --check` 通过。
+- 并行实测暴露 MV3 长消息端口会在 AI 招呼语期间关闭；最终扩展 `0.5.56` 改为评分时确保离屏文档存在，后台把 AI 请求转交离屏文档执行，离屏文档通过 runtime 回传结果，后台写入 `chrome.storage.local`，内容脚本轮询结果。页面直连本地桥与离屏文档直接读 storage 均经实测排除。
+- **[平台只计划实测]** `.venv/bin/python start_jobbot.py --limit 1` 于 2026-11-25 18:57:59（CST）同时启动 BOSS 与智联：`boss1795604279` 收官 `results=1 / handled=6 / skipped=5`，揽亿科技「全栈开发工程师（Java / Vue）」规则 80、AI fit 75、合并 77、AI 招呼语 73 字；`zhaopin1795604279` 收官 `results=1 / handled=22 / skipped=21`，智联招聘「java高级开发工程师」规则 86、AI fit 85、合并 85、AI 招呼语 93 字。
+- 两边 AI 请求在桥日志中重叠执行：智联 18:59:53 发起精排、19:01:49 发起招呼语；BOSS 18:59:27 发起精排、19:03:24 发起招呼语；19:06:11 与 19:08:14 分别返回 AI 正文。父进程两个 `audit_run` 均 EXIT=0，19:08:20 完成，总时长 621.6 秒。
+- 本场不带 `--send`，两个 run 在台账均 `0` 行；生产台账仍为 `boss sent=349 / boss skipped=1 / zhaopin sent=1`。证据 sha256：桥日志 `399b5335…6958`、全部日报 `4942aefa…94b5`、BOSS 日报 `bfe92fa4…dbe`、智联日报 `a4cd5739…8b2`、台账 `1d3967dc…d77b`。未提交、未 push。
+- 收尾复核更正：本地 `audit_run.py --wal` 原未把参数写入实际读取目录，智联复核一度仍读 BOSS；已补目录切换，并在入口回归中断言两平台分别传各自 WAL。修后 BOSS 现读 `002913.log / run=boss1795604279`、智联现读 `000047.log / run=zhaopin1795604279`，两者 EXIT=0；发送记录因旧压实快照仍“判不了”，按规则不参与核对，不折成 0 条。
+
+## 2026-11-25 登录误判修复 + 智联平台实测（完成）
+
+- 修复 BOSS 已登录却报未登录：`_login_cookie_present()` 在选择器没有 `cookie_names` 时错误清空默认 Cookie 集合；改为仅配置非空才覆盖。真实 BOSS 登录态检测现为 `True`。
+- 修复智联登录检测：实际登录 Cookie `at` 写在 `.zhaopin.com`，原检测只匹配 `www.zhaopin.com`；改为父域 `zhaopin.com`。真实智联登录态检测现为 `True`。
+- 智联平台实跑 `run=zhaopin1795582577`：30 个搜索组合收官 `results=1 / handled=85 / skipped=84`；岗位「温州市卓瑞人力资源有限公司 / java软件开发工程师」规则 82、AI fit 85、合并 84，AI 招呼语 65 字。
+- 实测修复：搜索根路径 manifest 漏匹配；Vue 职位数据跨 MAIN/隔离世界读取；职位 URL 的 `CCL...J` 前缀与纯数字 ID 不一致；真实沟通按钮为“先聊聊”；弹窗类 `.deliver-greeting-modal`；聊天跳转 `i.zhaopin.com/im` 未覆盖；发送按钮框架更新延迟；智联消息确认选择器与 BOSS 不同。扩展最终版本 `0.5.44`。
+- 发送重试 `zhaopin1795582577-retry3`：`records=1 / sent=1`，13:49:10 发送前 `/score` 为 `passed=True / dup=False`，13:49:42 `/mark_sent` 落账；聊天正文已确认包含 AI 招呼语。台账新增 `zhaopin sent=1`，BOSS 仍 `sent=349 / skipped=1`。
+- 日报已补刷：全部 `已投递：5`，智联 `已投递：1`；逐岗审计 11 格全绿（两平台登录、发送收官、台账配对、跨平台隔离、发送前复查、7 日去重、境外、两份日报、AGENTS）。
+- 全量 `pytest` 退出码 0、收集 **405**；`ruff`、`node --check`、`git diff --check` 通过；扩展正对照 19 格全绿，负对照 3 红且 EXIT=1。
+- `AGENTS.md` 已现读为智联招聘 + “以下要求适用于每个平台”口径。文件另列“多平台并行”，本批未实现并行调度，留作后续要求。证据 sha256：桥日志 `68ce486e…c00a`、全部日报 `8168e6d1…d36`、智联日报 `a4cd5739…8b2`、台账 `1d3967dc…d77b`。未提交、未 push。
+
+## 2026-11-25 智联招聘平台扩展（模拟完成）
+
+- `AGENTS.md` 平台清单加入智联招聘，并明确“新平台先模拟测试，根据模拟结果再决定平台实测”。
+- 新增 `ZhaopinAdapter`、`config/selectors.zhaopin.yaml` 与智联卡片/详情解析；配置白名单加入 `zhaopin`，CLI 工厂、登录 Cookie 域名、`doctor/login/plan-url/demo/simulate/import-extension/start_jobbot --platform` 均按平台分派。
+- `config/config.yaml` 启用 `zhaopin`，十城、每轮 10、每日 500、7 日去重、20–45 秒间隔与非大连 25K 下限沿用同一套配置；智联搜索 `jl` 使用城市名，避免把 BOSS 数字城市码误用于智联。
+- 桥的评分、去重、`mark_sent`、结果缓存与流水增加 `platform`；扩展导入按 `--platform` 写台账。扩展 `0.5.33` 增加智联域名、搜索卡、详情、沟通与发送路由，BOSS 专属字体脚本不注入智联。
+- **[本机模拟]** `.venv/bin/python -m jobbot simulate --platform zhaopin --fixture examples/zhaopin_simulation_jobs.json --limit 10`：入选 2 条（北京 88、大连 85），跳过 4 条（同公司同职位重复、上海薪资 24K 低于 25K、驻外日本、全日制/英语流利劣势）。报告 `simulations/sim-20261125-013515.json`；生产台账仍只有 `boss sent=349 / boss skipped=1`，没有智联写入，也没有外发。
+- 智联离线全链路 `demo --platform zhaopin`：计划 5 条、FixtureAdapter 模拟发送 5/5、演示台账与智联日报均生成；`doctor --platform zhaopin` 正确指向 `data/browser/zhaopin`，该 profile 当前空闲、未检查登录。
+- 全量 `pytest` 退出码 0、收集 **402**；`ruff`、`node --check`、`git diff --check` 通过；扩展正对照 19 格全绿，负对照 3 红且 EXIT=1。
+- 决策：模拟通过，智联代码接线已完成；**平台实测暂不执行**。当前没有智联登录态，且用户尚未明确授权智联外发。下一步需先完成智联人工登录，再决定只读搜索实测或授权发送实测。
+- 城市名 `jl` 与搜索 URL 参考：[智联招聘基础抓取](https://cloud.tencent.com/developer/article/1181874)、[智联职位详情 URL 实例](https://www.zhaopin.com/jobdetail/CC618692920J40921363304.htm)。未提交、未 push。
+
 ## 2026-11-24 扩展配置接线审计（平台实跑完成）
 
 - 按更新后的 `AGENTS.md` 逐项核对 YAML → Python/桥 → 扩展 `auto_plan/auto_send`，修复四处配置旁路：发送间隔未进扩展、扩展重复硬编码“应届/在校”、扩展再截 160 字覆盖 `max_greeting_chars`、一键脚本起桥未传 `--config`。

@@ -13,10 +13,18 @@
       return "";
     }
   })();
-  const CARD = ".job-card-wrap";
-  const CHAT_BTN = ".btn-startchat, .op-btn-chat";
-  const CHAT_INPUT =
-    "div.chat-input[contenteditable='true'], .chat-input[contenteditable='true'], #chat-input[contenteditable='true'], .dialog-wrap [contenteditable='true'], .dialog-container [contenteditable='true'], .dialog-wrap textarea, .dialog-container textarea, textarea[placeholder*='问题']";
+  const IS_ZHAOPIN =
+    location.hostname === "www.zhaopin.com" ||
+    location.hostname === "sou.zhaopin.com" ||
+    location.hostname === "i.zhaopin.com";
+  const PLATFORM = IS_ZHAOPIN ? "zhaopin" : "boss";
+  const CARD = IS_ZHAOPIN ? ".job-card, .joblist-box__item" : ".job-card-wrap";
+  const CHAT_BTN = IS_ZHAOPIN
+    ? ".summary-planes__prechat, .job-detail__button, a[href*='chat']"
+    : ".btn-startchat, .op-btn-chat";
+  const CHAT_INPUT = IS_ZHAOPIN
+    ? "textarea, .chat-input, [contenteditable='true']"
+    : "div.chat-input[contenteditable='true'], .chat-input[contenteditable='true'], #chat-input[contenteditable='true'], .dialog-wrap [contenteditable='true'], .dialog-container [contenteditable='true'], .dialog-wrap textarea, .dialog-container textarea, textarea[placeholder*='问题']";
   const MESSAGE = ".message-item, .chat-message";
 
   const state = { job: null, greeting: "", auto: null, match: null };
@@ -113,7 +121,55 @@
     greetingEl.value = greeting || "";
   }
 
+  function zhaopinJobFromCard(card) {
+    let data = null;
+    try {
+      data = JSON.parse(card.getAttribute("data-jobbot-job") || "null");
+    } catch (_) {}
+    if (!data) data = card.__vue__ && card.__vue__.job;
+    if (data) {
+      const base = (data.jobDetailData && data.jobDetailData.position && data.jobDetailData.position.base) || {};
+      const desc = (data.jobDetailData && data.jobDetailData.position && data.jobDetailData.position.desc) || {};
+      const id = String(data.id || data.jobId || base.positionNumber || "");
+      let address = data.area || data.workCity || "";
+      try {
+        address = JSON.parse(data.cardCustomJson || "{}").address || address;
+      } catch (_) {}
+      return {
+        id,
+        platform: PLATFORM,
+        url: data.url || data.positionURL || data.positionUrl || (id ? `https://www.zhaopin.com/jobdetail/${id}.htm` : ""),
+        title: data.title || data.name || base.positionName || "",
+        company: data.company || data.companyName || "",
+        salary: data.salary || data.salaryReal || data.salary60 || base.salary || "",
+        salaryRaw: data.salary || data.salaryReal || data.salary60 || base.salary || "",
+        searchCity: planCity,
+        area: address,
+        tags: Array.from(new Set(data.tags || [...(data.jobSkillTags || []), ...(desc.labels || [])])),
+        description: data.description || desc.description || data.jobDescription || "",
+        alreadyChat: Boolean(data.alreadyChat ?? data.hasAppliedPosition),
+      };
+    }
+    const title = text(q(".job-card__title-clamp, .job-name", card));
+    const id = "";
+    return {
+      id,
+      platform: PLATFORM,
+      url: "",
+      title,
+      company: text(q(".job-card__company-name, .company-name", card)),
+      salary: text(q(".job-card__salary, .job-salary", card)),
+      salaryRaw: text(q(".job-card__salary, .job-salary", card)),
+      searchCity: planCity,
+      area: text(q(".job-card__location, .job-area", card)),
+      tags: qa(".job-card__skill-tag, .job-tag", card).map(text).filter(Boolean),
+      description: "",
+      alreadyChat: card.innerText.includes("已沟通"),
+    };
+  }
+
   function extractJob(card) {
+    if (IS_ZHAOPIN) return zhaopinJobFromCard(card);
     const link = card.querySelector('a.job-name, a[href*="/job_detail/"]');
     const href = link ? new URL(link.getAttribute("href"), location.href).href : "";
     const match = href.match(/\/job_detail\/([^/?#]+)\.html/);
@@ -126,6 +182,7 @@
     const salaryCipher = text(q(".job-salary", card));
     return {
       id: match ? match[1] : "",
+      platform: PLATFORM,
       url: href,
       title: text(q(".job-name", card)),
       company: text(q(".boss-name", card)) || text(q(".company-name", card)),
@@ -149,26 +206,50 @@
   }
 
   function findChatButton() {
-    const scope = q(".job-detail-op") || document;
+    const scope = IS_ZHAOPIN ? document : q(".job-detail-op") || document;
     const candidates = qa(CHAT_BTN, scope).filter(visible);
     for (const el of candidates) {
       const label = text(el);
       if (label.includes("继续沟通")) return { el, label, already: true };
-      if (label.includes("立即沟通")) return { el, label, already: false };
+      if (label.includes("立即沟通") || label.includes("先聊聊")) return { el, label, already: false };
     }
     for (const el of qa("a,button", scope)) {
       if (!visible(el)) continue;
       const label = text(el);
       if (label.includes("继续沟通")) return { el, label, already: true };
-      if (label.includes("立即沟通")) return { el, label, already: false };
+      if (label.includes("立即沟通") || label.includes("先聊聊")) return { el, label, already: false };
     }
     return null;
   }
 
+  async function requestAiResult(type, job) {
+    await chrome.storage.local.set({ jobbotAiTransport: "offscreen" });
+    const storedPort = await chrome.storage.local.get("jobbotBridgePort");
+    const port = Number(storedPort.jobbotBridgePort) || 8765;
+    const requestId = `${type}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const ack = await chrome.runtime.sendMessage({
+      type,
+      job,
+      requestId,
+      port,
+    });
+    if (!ack || ack.started !== true) return ack;
+    const key = `jobbotAiResult:${requestId}`;
+    const deadline = Date.now() + 3600000;
+    while (Date.now() < deadline) {
+      const stored = await chrome.storage.local.get(key);
+      if (stored[key] && stored[key].done) {
+        const result = stored[key];
+        await chrome.storage.local.remove(key);
+        return result;
+      }
+      await sleep(1000);
+    }
+    return { ok: false, error: "AI 请求轮询超时" };
+  }
+
   async function requestGreeting(job) {
-    // 只走 service worker：平台实测里页面直连 127.0.0.1 的请求会被拦（09:10 那轮
-    // 拿到 greeting-null），而 SW 这一跳在 11-02 之前一直可用。
-    return await chrome.runtime.sendMessage({ type: "ai_greeting", job });
+    return await requestAiResult("ai_greeting", job);
   }
 
   async function requestScore(job) {
@@ -176,7 +257,7 @@
   }
 
   async function requestAiScore(job) {
-    return await chrome.runtime.sendMessage({ type: "ai_score", job });
+    return await requestAiResult("ai_score", job);
   }
 
   async function scoreCandidate(job) {
@@ -423,6 +504,18 @@
         await sleep(300);
       }
     }
+    if (!sentByButton && IS_ZHAOPIN) {
+      const sendButton = qa(".send-button, button.send, .im-sender__send-btn").find(
+        (el) => visible(el)
+      );
+      if (sendButton) {
+        for (let i = 0; i < 20 && sendButton.disabled; i += 1) await sleep(250);
+      }
+      if (sendButton && !sendButton.disabled) {
+        sendButton.click();
+        sentByButton = true;
+      }
+    }
     if (!sentByButton) {
       for (const type of ["keydown", "keypress", "keyup"]) {
         input.dispatchEvent(
@@ -453,11 +546,24 @@
     return null;
   }
 
+  // BEGIN zhaopinSendConfirmation
+  function zhaopinSendConfirmed(greeting) {
+    const snippet = greeting.slice(0, 12);
+    return qa(".im-message__bubble--me .im-msg-text, .im-message__bubble--me").some(
+      (el) => text(el).includes(snippet)
+    );
+  }
+  // END zhaopinSendConfirmation
+
   async function waitForMessage(greeting, timeout) {
     const snippet = greeting.slice(0, 12);
     const deadline = Date.now() + timeout;
     while (Date.now() < deadline) {
-      if (qa(MESSAGE).some((el) => text(el).includes(snippet))) return true;
+      if (IS_ZHAOPIN) {
+        if (zhaopinSendConfirmed(greeting)) return true;
+      } else if (qa(MESSAGE).some((el) => text(el).includes(snippet))) {
+        return true;
+      }
       await sleep(500);
     }
     return false;
@@ -509,7 +615,7 @@
   async function downloadHtml() {
     await chrome.runtime.sendMessage({
       type: "download",
-      filename: "boss-page.html",
+      filename: `${PLATFORM}-page.html`,
       content: document.documentElement.outerHTML,
       mime: "text/html",
     });
@@ -722,6 +828,13 @@
   }
 
   function searchUrlFor(item, runId) {
+    if (IS_ZHAOPIN) {
+      return (
+        `https://sou.zhaopin.com/?jl=${encodeURIComponent(item.city.code)}` +
+        `&kw=${encodeURIComponent(item.keyword)}&p=1` +
+        `#jobbot_auto=auto_plan&jobbot_run=${encodeURIComponent(runId)}`
+      );
+    }
     return (
       `https://www.zhipin.com/web/geek/job?query=${encodeURIComponent(item.keyword)}` +
       `&city=${encodeURIComponent(item.city.code)}` +
@@ -812,6 +925,7 @@
   // END cipherStateBlock
 
   function extractCardJob(card) {
+    if (IS_ZHAOPIN) return zhaopinJobFromCard(card);
     const link = card.querySelector('a.job-name, a[href*="/job_detail/"]');
     const href = link ? new URL(link.getAttribute("href"), location.href).href : "";
     const match = href.match(/\/job_detail\/([^/?#]+)\.html/);
@@ -819,6 +933,7 @@
     const salaryCipher = text(q(".job-salary", card));
     return {
       id: match ? match[1] : "",
+      platform: PLATFORM,
       url: href,
       title: text(q(".job-name", card)),
       company: text(q(".boss-name", card)) || text(q(".company-name", card)),
@@ -907,15 +1022,25 @@
 
   async function enrichCandidate(job) {
     if (job.description && job.description.length >= 40) return job;
+    const linkSelector = IS_ZHAOPIN
+      ? "a.joblist-box__iteminfo, a[href*='/jobdetail/']"
+      : 'a.job-name, a[href*="/job_detail/"]';
+    const panelSelector = IS_ZHAOPIN
+      ? ".describtion__detail-content, .job-detail__description"
+      : ".job-detail-body";
+    const innerSelector = IS_ZHAOPIN
+      ? ".joblist-box__iteminfo, .job-name"
+      : ".job-card-box, .job-info, .job-title";
+    const extraTagSelector = IS_ZHAOPIN ? ".job-detail__tags li, .job-tag" : ".job-label-list li";
     const card = qa(CARD)
       .filter(visible)
       .find((el) => {
-        const link = el.querySelector('a.job-name, a[href*="/job_detail/"]');
+        const link = el.querySelector(linkSelector);
         return Boolean(link && job.id && link.href.indexOf(job.id) >= 0);
       });
     if (!card) return job;
     const readPanel = () => {
-      const panel = q(".job-detail-body");
+      const panel = q(panelSelector);
       return panel ? stripUiChrome(panel.innerText.replace(/\s+/g, " ").trim()) : "";
     };
     // 面板在点新卡片之前留的是上一岗位的正文；直接拿来用会把上一岗位的描述算到本岗位头上。
@@ -949,7 +1074,7 @@
       }
       // 2.5 秒后仍旧「一点没换」⇒ 对卡片内层再补一次整序列（依旧只点 div，不点 a）
       if (!innerRetried && Date.now() > deadline - 3500) {
-        const inner = card.querySelector(".job-card-box, .job-info, .job-title");
+        const inner = card.querySelector(innerSelector);
         if (inner) {
           innerRetried = true;
           for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"]) {
@@ -967,7 +1092,7 @@
       // `click未被拦`＝dispatchEvent 返回值：false＝Vue 接住了事件却没换卡（多半还要真手势）；
       // true＝一路没人拦（大概率我们点的那层压根没绑处理程序，得换一层点）。
       const diag = {
-        面板元素: q(".job-detail-body") ? "有" : "无",
+        面板元素: q(panelSelector) ? "有" : "无",
         点前字数: stale.length,
         点后最长: maxSeen,
         轮询次数: polls,
@@ -986,7 +1111,7 @@
           const resp = await fetch(job.url, { credentials: "include" });
           const doc = new DOMParser().parseFromString(await resp.text(), "text/html");
           doc.querySelectorAll("style, script").forEach((n) => n.remove());
-          const el = doc.querySelector(".job-detail-body") || doc.querySelector(".job-detail");
+          const el = doc.querySelector(panelSelector) || doc.querySelector(".job-detail");
           const got = usableFetchedBody(el ? el.textContent : "", job);
           if (got.ok) {
             diag.抓取 = `成功 ${got.body.length} 字（第 ${fetchAttempts}/${FETCH_MAX} 次）`;
@@ -1014,7 +1139,7 @@
     }
     await notePanelStatus(job, "ok");
     // 标签也只在确认归属之后并：`.job-label-list` 是面板里的，不归属时并进来就是别人的技能
-    const extraTags = qa(".job-label-list li").map(text).filter(Boolean);
+    const extraTags = qa(extraTagSelector).map(text).filter(Boolean);
     return {
       ...job,
       description: detail.slice(0, 2000),
@@ -1091,7 +1216,18 @@
     let lastTick = 0;
     while (Date.now() < deadline) {
       const el = qa(CARD).find(visible);
-      if (el) return el;
+      if (el) {
+        if (IS_ZHAOPIN) {
+          try {
+            await chrome.runtime.sendMessage({ type: "zhaopin_extract" });
+          } catch (_) {}
+          const dataDeadline = Date.now() + 5000;
+          while (Date.now() < dataDeadline && !qa(CARD).some((card) => card.hasAttribute("data-jobbot-job"))) {
+            await sleep(200);
+          }
+        }
+        return el;
+      }
       const elapsed = Math.round((timeout - (deadline - Date.now())) / 1000);
       const tick = Math.floor(elapsed / 15);
       if (tick > lastTick) {
@@ -1109,6 +1245,16 @@
     return state.run === runId && state.error === "Could not establish connection. Receiving end does not exist.";
   }
   // END autoPlanCanResume
+
+  // BEGIN companyExclusionHit
+  function companyExclusionHit(job, companies) {
+    const company = (job.company || "").replace(/\s+/g, "").toLowerCase();
+    return companies.filter((word) => {
+      const term = String(word || "").replace(/\s+/g, "").toLowerCase();
+      return term && company.includes(term);
+    });
+  }
+  // END companyExclusionHit
 
   async function autoPlan(params) {
     if (autoRunning) return;
@@ -1134,6 +1280,7 @@
         state = {
           run: runId,
           mode: "auto_plan",
+          platform: PLATFORM,
           active: true,
           phase: "search",
           limit: Math.max(1, limit),
@@ -1147,6 +1294,7 @@
           exclude: parseList(
             params.get("jobbot_exclude") || "销售,保险,教育,在校,应届,实习"
           ),
+          excludeCompanies: parseList(params.get("jobbot_exclude_companies") || ""),
           excludeTitle: parseList(
             params.get("jobbot_exclude_title") || "大模型,算法,AI"
           ),
@@ -1208,6 +1356,10 @@
           if (!job.id) return "卡片没取到职位编号";
           if (state.handled.includes(job.id)) return "本轮已处理过";
           if (job.alreadyChat) return "平台显示已沟通";
+          const excludedCompanies = companyExclusionHit(job, state.excludeCompanies || []);
+          if (excludedCompanies.length) {
+            return `公司名命中排除词「${excludedCompanies.join("、")}」，主动跳过`;
+          }
           // 去重以台账为准（2026-11-04 裁定）：扩展自己那份 `jobbotSentHistory` 不再当门禁——
           // 它只记这台浏览器发过的那几条，台账 `applications` 才是全集。
           // 拦不拦由桥在 /score 里查台账决定（响应 `duplicate`/`duplicate_reason`）。
@@ -1236,7 +1388,15 @@
         if (state.pending && state.pending.job && state.pending.job.id) {
           candidate = state.pending.job;
         } else {
-          for (const job of qa(CARD).filter(visible).map(extractCardJob)) {
+          const cardJobs = qa(CARD).filter(visible).map(extractCardJob);
+          if (IS_ZHAOPIN) {
+            traceStep(
+              state,
+              "zhaopin-card-scan",
+              `count=${cardJobs.length} first=${cardJobs[0]?.id || "无"} title=${cardJobs[0]?.title || "无"}`
+            );
+          }
+          for (const job of cardJobs) {
             const reason = whyRejected(job);
             if (!reason) {
               candidate = job;
@@ -1534,8 +1694,16 @@
   }
 
   function pageJobId() {
-    const match = location.pathname.match(/\/job_detail\/([^/?#]+)\.html/);
-    return match ? match[1] : "";
+    const pattern = IS_ZHAOPIN
+      ? /\/jobdetail\/([^/?#]+)\.htm/
+      : /\/job_detail\/([^/?#]+)\.html/;
+    const match = location.pathname.match(pattern);
+    if (!match) return "";
+    if (IS_ZHAOPIN) {
+      const numeric = match[1].match(/J(\d+)$/);
+      return numeric ? numeric[1] : match[1];
+    }
+    return match[1];
   }
 
   // BEGIN autoSendEntryAction —— 纯函数，data/verify-20261104/entry-guard-teeth.mjs 按这对标记切回原文直接跑
@@ -1646,7 +1814,7 @@
     button.el.click();
     await sleep(2500);
 
-    const modal = qa(".dialog-wrap, .dialog-container").find(visible);
+    const modal = qa(".dialog-wrap, .dialog-container, .deliver-greeting-modal").find(visible);
     // 诊断（11-16 平台改版）：BOSS 点「继续沟通」会先发它自己的默认招呼并弹「已向BOSS发送消息」，
     // 我们的 AI 招呼发不出去。把弹窗 HTML 前 2KB 与按钮候选存进发送状态，下一次跑能直接照 DOM 改选择器。
     if (modal) {
@@ -1691,6 +1859,12 @@
     await armSendWatchdog(state.index, current.job.id, state.run);
   }
 
+  // BEGIN autoSendCanResume
+  function autoSendCanResume(state, runId) {
+    return state.run === runId && state.error === "Could not establish connection. Receiving end does not exist.";
+  }
+  // END autoSendCanResume
+
   async function autoSendInit(params) {
     let state = null;
     try {
@@ -1706,6 +1880,7 @@
         }
         state = {
           run: run || plan.run,
+          platform: plan.platform || PLATFORM,
           active: true,
           index: 0,
           jobs: results,
@@ -1717,8 +1892,14 @@
         await saveAutoSend(state);
       }
       if (!state.active) {
-        setStatus("自动发送已完成");
-        return;
+        if (autoSendCanResume(state, run)) {
+          state.active = true;
+          state.error = "";
+          await saveAutoSend(state);
+        } else {
+          setStatus("自动发送已完成");
+          return;
+        }
       }
       await autoSendCurrent(state);
     } catch (err) {
@@ -1989,6 +2170,30 @@
     }
   }
 
+  async function zhaopinChatResume() {
+    const stored = await chrome.storage.local.get(["pendingChat", AUTO_SEND_KEY]);
+    const pending = stored.pendingChat;
+    const sendState = stored[AUTO_SEND_KEY];
+    if (!pending || !pending.autoSend || !sendState || !sendState.active) return;
+    const ok = await sendHere(pending.greeting);
+    await autoSendAdvance(
+      sendState,
+      ok,
+      ok ? "" : "智联聊天页未确认到消息气泡",
+      ok ? "sent" : "failed"
+    );
+  }
+
+  function isSearchPage() {
+    return IS_ZHAOPIN
+      ? location.pathname === "/" || location.pathname.startsWith("/jobs/")
+      : location.pathname.includes("/web/geek/job");
+  }
+
+  function isDetailPage() {
+    return IS_ZHAOPIN ? location.pathname.includes("/jobdetail/") : location.pathname.includes("/job_detail/");
+  }
+
   async function init() {
     ensurePanel();
     const params = new URLSearchParams(location.hash.replace(/^#/, ""));
@@ -2000,21 +2205,25 @@
       return;
     }
     if (auto === "auto_plan") {
-      if (location.pathname.includes("/web/geek/job")) {
+      if (isSearchPage()) {
         await autoPlan(new URLSearchParams(location.hash.replace(/^#/, "")));
         return;
       }
     }
-    if (auto === "auto_send" && location.pathname.includes("/job_detail/")) {
+    if (auto === "auto_send" && isDetailPage()) {
       await autoSendInit(new URLSearchParams(location.hash.replace(/^#/, "")));
       return;
     }
-    if (auto === "auto_preview" && location.pathname.includes("/job_detail/")) {
+    if (auto === "auto_preview" && isDetailPage()) {
       await autoPreviewInit(new URLSearchParams(location.hash.replace(/^#/, "")));
       return;
     }
-    if (auto === "modal_probe" && location.pathname.includes("/job_detail/")) {
+    if (auto === "modal_probe" && isDetailPage()) {
       await modalProbe();
+      return;
+    }
+    if (IS_ZHAOPIN && location.hostname === "i.zhaopin.com" && location.pathname.startsWith("/im")) {
+      await zhaopinChatResume();
       return;
     }
     if (location.pathname.includes("/web/geek/chat")) {
@@ -2062,7 +2271,7 @@
       auto === "resume_chat" ||
       auto === "resume_chat_dump"
     ) {
-      if (location.pathname.includes("/web/geek/job")) {
+      if (isSearchPage()) {
         await runAuto(auto);
         return;
       }

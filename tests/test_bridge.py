@@ -77,6 +77,25 @@ def test_score_only_returns_verdict_without_greeting(cfg, profile):
         assert axis in joined
 
 
+def test_excluded_company_is_blocked_before_ai_scoring(cfg, profile):
+    from jobbot.bridge import make_ai_score, make_score
+
+    payload = payload_for(cfg, "weak-002")
+    payload["job"]["company"] = "上海科悦国际科技有限公司"
+    result = make_score(cfg, profile, payload)
+    assert result["passed"] is False
+    assert result["skipped"] is True
+    assert result["score"] == 0
+    assert result["reasons"] == ["公司名命中排除词「科悦国际」，主动跳过"]
+
+    ai = FakeAI((85, ["技能强匹配"], []))
+    ranked = make_ai_score(cfg, profile, ai, payload)
+    assert ranked["passed"] is False
+    assert ranked["skipped"] is True
+    assert ranked["ai_applied"] is False
+    assert ai.calls == 0
+
+
 def test_score_only_decodes_boss_salary_font(cfg, profile):
     from jobbot.bridge import make_score
 
@@ -308,6 +327,109 @@ def test_bridge_http_writes_verdict_rows_for_every_stage(tmp_path):
     assert [r["stage"] for r in rows] == ["score", "ai_score"], rows
     assert rows[0]["score"] == scored["score"] and rows[0]["company"] == "流水示例科技"
     assert rows[1]["rule_score"] == ranked["rule_score"], rows[1]
+
+
+def test_bridge_serializes_ai_score_and_greeting(tmp_path, monkeypatch):
+    import contextlib
+    import socket
+    import threading
+    import time
+    import urllib.error
+    import urllib.request
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    import jobbot.bridge as bridge
+    from jobbot.config import load_config, load_profile
+
+    class FakeAI:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def prepare(self):
+            return SimpleNamespace(ok=True, provider="local", detail="fake", model="fake")
+
+        def unload_all_local(self):
+            pass
+
+    cfg0 = load_config()
+    cfg = replace(cfg0, storage=replace(cfg0.storage, verdicts=tmp_path / "queue-trail.jsonl"))
+    profile = load_profile(cfg.profile_path)
+    monkeypatch.setattr(bridge, "AIClient", FakeAI)
+    guard = threading.Lock()
+    active = 0
+    max_active = 0
+
+    def fake_score(*args, **kwargs):
+        nonlocal active, max_active
+        with guard:
+            active += 1
+            max_active = max(max_active, active)
+        time.sleep(0.25)
+        with guard:
+            active -= 1
+        return {
+            "job_id": "queue-1", "scoring_provider": "local", "ai_applied": True,
+            "rule_score": 80, "ai_fit": 75, "score": 77, "min_score": 60,
+            "passed": True, "risks": [], "ai_error": "",
+        }
+
+    def fake_greeting(*args, **kwargs):
+        nonlocal active, max_active
+        with guard:
+            active += 1
+            max_active = max(max_active, active)
+        time.sleep(0.15)
+        with guard:
+            active -= 1
+        return {
+            "job_id": "queue-1", "score": 77, "min_score": 60, "passed": True,
+            "skipped": False, "risks": [], "ok": True, "source": "ai",
+            "greeting": "我是孙文昆，看到贵司要做 Java 后端开发。",
+        }
+
+    monkeypatch.setattr(bridge, "make_ai_score", fake_score)
+    monkeypatch.setattr(bridge, "make_greeting", fake_greeting)
+    with contextlib.closing(socket.socket()) as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    threading.Thread(target=bridge.serve_bridge, args=(cfg, profile, port), daemon=True).start()
+    payload = json.dumps({"job": {
+        "id": "queue-1", "title": "Java后端开发工程师", "company": "排队样例科技",
+        "salary": "15-25K", "area": "大连", "tags": ["Java"], "description": "Java 后端开发。",
+    }}, ensure_ascii=False).encode("utf-8")
+    barrier = threading.Barrier(3)
+    errors = []
+
+    def post(endpoint):
+        try:
+            barrier.wait(timeout=5)
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{port}{endpoint}", data=payload,
+                headers={"Content-Type": "application/json"}, method="POST",
+            )
+            deadline = time.time() + 8
+            while time.time() < deadline:
+                try:
+                    with urllib.request.urlopen(req, timeout=5) as resp:
+                        json.loads(resp.read().decode("utf-8"))
+                    return
+                except (urllib.error.URLError, ConnectionResetError, OSError):
+                    time.sleep(0.05)
+            raise AssertionError(f"{endpoint} 没有响应")
+        except Exception as exc:
+            errors.append(exc)
+
+    threads = [threading.Thread(target=post, args=(endpoint,))
+               for endpoint in ("/ai_score", "/ai_greeting", "/ai_score")]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=10)
+    assert not errors, errors
+    assert max_active == 1
+    rows = [json.loads(line) for line in (tmp_path / "queue-trail.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert any(row.get("queue_wait_seconds", 0) > 0 for row in rows)
 
 
 def test_verdict_row_covers_all_three_stages():

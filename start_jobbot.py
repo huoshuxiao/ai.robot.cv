@@ -8,9 +8,9 @@
   因为 `/mark_sent` 是当场落账的——腿没收住不等于没发出去）＋清理 ~/Downloads 的本工具产物。
 
 用法：
-  .venv/bin/python start_jobbot.py                 # 只搜索+生成计划，不外发（默认安全）
-  .venv/bin/python start_jobbot.py --send          # 计划完成后自动发送招呼（外发！慎用）
-  .venv/bin/python start_jobbot.py --limit 5 --send
+  .venv/bin/python start_jobbot.py                 # 全部启用平台并行，只搜索+生成计划
+  .venv/bin/python start_jobbot.py --send          # 全部启用平台并行，计划完成后自动发送（外发）
+  .venv/bin/python start_jobbot.py --platform boss,zhaopin --limit 5 --send
   .venv/bin/python start_jobbot.py --no-watchdog --timeout 1800
   .venv/bin/python start_jobbot.py --no-report      # 不刷当天日报（收腿照做）
 
@@ -26,6 +26,7 @@ import subprocess
 import sys
 import time
 import urllib.request
+from concurrent.futures import ProcessPoolExecutor, as_completed
 from datetime import datetime
 from pathlib import Path
 
@@ -41,7 +42,7 @@ import audit_run as ar  # noqa: E402
 
 from jobbot.browser import find_profile_instances, find_system_chromium  # noqa: E402
 from jobbot.cli import _login_cookie_present, build_plan_url  # noqa: E402
-from jobbot.config import load_config  # noqa: E402
+from jobbot.config import ConfigError, load_config  # noqa: E402
 
 PY = str(ROOT / ".venv" / "bin" / "python")
 DATA = ROOT / "data"
@@ -77,6 +78,17 @@ def start_bridge(port: int, config_path: str = "config/config.yaml") -> None:
             return
         time.sleep(1)
     raise SystemExit(f"[拒绝] 桥 30 秒内没起来，看 {logfile}")
+
+
+def use_extension_storage(profile_dir: Path) -> None:
+    logs = sorted(
+        (profile_dir / "Default" / "Local Extension Settings").glob("*/*.log"),
+        key=lambda path: path.stat().st_mtime,
+        reverse=True,
+    )
+    if logs:
+        ar.WAL = logs[0]
+        log(f"扩展存储 → {logs[0]}")
 
 
 def watchdog_running() -> bool:
@@ -140,7 +152,7 @@ def launch_browser(url: str, profile_dir: Path) -> None:
                          cwd=str(ROOT), start_new_session=True)
 
 
-def wait_run(key: str, run_id: str, timeout: int) -> dict | None:
+def wait_run(key: str, run_id: str, timeout: int, after: str = "") -> dict | None:
     """轮询扩展存储，直到该 run 出现且 active=False（收官）。run_id 唯一，旧态不会误匹配。"""
     deadline = time.monotonic() + timeout
     seen = False
@@ -149,6 +161,9 @@ def wait_run(key: str, run_id: str, timeout: int) -> dict | None:
         got, _note, _full = ar.read_state(
             key, ("run", "active", "phase", "results", "records", "updated_at", "error"))
         if isinstance(got, dict) and got.get("run") == run_id:
+            if after and got.get("updated_at") == after:
+                time.sleep(5)
+                continue
             seen = True
             if got.get("active") is False:
                 return got
@@ -174,6 +189,147 @@ def auto_send_url(results: list, run_id: str) -> str | None:
         if r.get("passed") and j.get("url"):
             return f"{j['url']}#jobbot_auto=auto_send&jobbot_run={run_id}"
     return None
+
+
+def selected_platform_names(cfg, selector: str | None) -> list[str]:
+    if not selector:
+        names = cfg.enabled_platforms()
+    else:
+        names = list(dict.fromkeys(name.strip() for name in selector.split(",") if name.strip()))
+    if not names:
+        raise ConfigError("没有可运行的平台")
+    for name in names:
+        if not cfg.platform(name).enabled:
+            raise ConfigError(f"平台 {name} 未启用")
+    return names
+
+
+def close_profile_browser(profile_dir: Path) -> None:
+    holders = find_profile_instances(profile_dir)
+    if not holders:
+        return
+    log(f"[清场] {profile_dir.name} profile 被 {len(holders)} 个旧浏览器进程占用，先关闭")
+    for pid, _started, _comm in holders:
+        try:
+            os.kill(pid, 15)
+        except OSError:
+            pass
+    for _ in range(20):
+        if not find_profile_instances(profile_dir):
+            break
+        time.sleep(0.5)
+
+
+def open_plan_browser(url: str, profile_dir: Path) -> None:
+    launch_browser("about:blank", profile_dir)
+    time.sleep(3)
+    launch_browser(url, profile_dir)
+
+
+def run_platform_worker(
+    config_path: str,
+    platform_name: str,
+    send: bool,
+    limit: int | None,
+    port: int,
+    timeout: int,
+) -> dict:
+    try:
+        cfg = load_config(config_path)
+        pc = cfg.platform(platform_name)
+        profile_dir = pc.user_data_dir
+        if profile_dir is None:
+            return {"platform": platform_name, "code": 2, "error": "缺少 user_data_dir"}
+        profile_dir = Path(profile_dir)
+        if not _login_cookie_present(profile_dir, pc.name, pc.selectors):
+            return {"platform": platform_name, "code": 3, "error": "未检测到登录态"}
+
+        close_profile_browser(profile_dir)
+        run_id = f"{pc.name}{int(time.time())}"
+        plan_url = build_plan_url(cfg, pc.name, run_id, limit=limit, bridge_port=port)
+        log(f"run={run_id}｜平台={pc.name}｜城市={','.join(c.name for c in pc.search_cities)}｜"
+            f"limit={limit if limit is not None else pc.limit_per_run}")
+        open_plan_browser(plan_url, profile_dir)
+        use_extension_storage(profile_dir)
+        st = wait_run("jobbotAutoState", run_id, timeout)
+        if (
+            isinstance(st, dict)
+            and st.get("error") == "Could not establish connection. Receiving end does not exist."
+        ):
+            log(f"[重试] {pc.name} 后台首次唤醒竞态，同 run 重载一次")
+            close_profile_browser(profile_dir)
+            open_plan_browser(plan_url, profile_dir)
+            use_extension_storage(profile_dir)
+            st = wait_run("jobbotAutoState", run_id, timeout, after=st.get("updated_at") or "")
+        if st is None:
+            return {"platform": pc.name, "code": 5, "error": "auto_plan 超时", "run_id": run_id,
+                    "wal": str(getattr(ar, "WAL", ar.WAL_DEFAULT))}
+        if st.get("error"):
+            return {"platform": pc.name, "code": 5, "error": f"auto_plan: {st['error']}", "run_id": run_id,
+                    "wal": str(getattr(ar, "WAL", ar.WAL_DEFAULT))}
+        results = st.get("results") or []
+        passed = [r for r in results if r.get("passed")]
+        log(f"{pc.name} auto_plan 收官：results={len(results)}，过闸={len(passed)}")
+
+        send_state = None
+        if send and passed:
+            send_url = auto_send_url(passed, run_id)
+            log(f"[外发] {pc.name} --send 已开：自动发送 {len(passed)} 条招呼语")
+            launch_browser(send_url, profile_dir)
+            send_state = wait_run("jobbotAutoSendState", run_id, timeout)
+            if (
+                isinstance(send_state, dict)
+                and send_state.get("error") == "Could not establish connection. Receiving end does not exist."
+            ):
+                close_profile_browser(profile_dir)
+                launch_browser("about:blank", profile_dir)
+                time.sleep(3)
+                launch_browser(send_url, profile_dir)
+                send_state = wait_run(
+                    "jobbotAutoSendState", run_id, timeout,
+                    after=send_state.get("updated_at") or "",
+                )
+            if send_state is None:
+                return {"platform": pc.name, "code": 5, "error": "auto_send 超时", "run_id": run_id,
+                        "wal": str(getattr(ar, "WAL", ar.WAL_DEFAULT))}
+            if send_state.get("error"):
+                return {"platform": pc.name, "code": 5, "error": f"auto_send: {send_state['error']}",
+                        "run_id": run_id, "wal": str(getattr(ar, "WAL", ar.WAL_DEFAULT))}
+        return {
+            "platform": pc.name,
+            "code": 0,
+            "run_id": run_id,
+            "wal": str(getattr(ar, "WAL", ar.WAL_DEFAULT)),
+            "plan": st,
+            "send": send_state,
+        }
+    except Exception as exc:
+        return {"platform": platform_name, "code": 5, "error": f"{type(exc).__name__}: {exc}"}
+
+
+def run_platforms_parallel(cfg, names: list[str], args) -> list[dict]:
+    results = []
+    with ProcessPoolExecutor(max_workers=len(names)) as pool:
+        futures = {
+            pool.submit(
+                run_platform_worker,
+                args.config,
+                name,
+                args.send,
+                args.limit,
+                args.port,
+                args.timeout,
+            ): name
+            for name in names
+        }
+        for future in as_completed(futures):
+            name = futures[future]
+            try:
+                results.append(future.result())
+            except Exception as exc:
+                results.append({"platform": name, "code": 5, "error": f"{type(exc).__name__}: {exc}"})
+    order = {name: idx for idx, name in enumerate(names)}
+    return sorted(results, key=lambda item: order.get(item.get("platform"), len(order)))
 
 
 def cleanup_downloads() -> None:
@@ -262,6 +418,8 @@ def main() -> int:
 def _跑(起场时刻) -> int:
     ap = argparse.ArgumentParser(description="一键启动自动化AI找工作（桥+看门狗+扩展浏览器+auto_plan/可选auto_send）")
     ap.add_argument("--config", default="config/config.yaml")
+    ap.add_argument("--platform", default=None,
+                    help="逗号分隔的平台名；缺省为 config.yaml 中全部启用平台")
     ap.add_argument("--send", action="store_true", help="计划完成后自动发送招呼（外发！默认只计划不发送）")
     ap.add_argument("--limit", type=int, default=None, help="覆盖本次入选数量")
     ap.add_argument("--port", type=int, default=8765)
@@ -275,99 +433,70 @@ def _跑(起场时刻) -> int:
     起场日 = 起场时刻.date()  # 跨零点收尾按这一场真的动过哪几天来刷，见 refresh_report 的说明
 
     cfg = load_config(args.config)
-    pc = cfg.platform()
-    profile_dir = pc.user_data_dir
-    if profile_dir is None:
-        log(f"[拒绝] {pc.name} 平台缺少 user_data_dir 配置")
+    try:
+        names = selected_platform_names(cfg, args.platform)
+    except ConfigError as exc:
+        log(f"[拒绝] {exc}")
         return 2
-    profile_dir = Path(profile_dir)
-    if not _login_cookie_present(profile_dir):
-        log(f"[拒绝] 未检测到 {pc.name} 登录态，请先运行：.venv/bin/jobbot login")
-        return 3
 
-    holders = find_profile_instances(profile_dir)
-    if holders:
-        # 同一 profile 上有旧实例时，`--load-extension` 只是把 URL 转给它 ⇒ 旧标签里上一场 autoPlan 可能还 active，
-        # 新标签再起一圈 ⇒ 两圈各持内存 state、同时写 jobbotAutoState（results 抖动、q 乱跳、白问两遍模型）。
-        # 本工具专用 profile，直接按 PID 关掉旧浏览器再起干净的单一实例（登录态在 profile 里，不清）。
-        log(f"[清场] profile 被 {len(holders)} 个旧浏览器进程占用，先关闭：{[h[0] for h in holders]}")
-        for pid, _started, _comm in holders:
-            try:
-                os.kill(pid, 15)
-            except OSError:
-                pass
-        for _ in range(20):
-            if not find_profile_instances(profile_dir):
-                break
-            time.sleep(0.5)
-        log("旧浏览器已关闭（登录态保留在 profile），起新实例")
+    for name in names:
+        pc = cfg.platform(name)
+        if pc.user_data_dir is None:
+            log(f"[拒绝] {pc.name} 平台缺少 user_data_dir 配置")
+            return 2
+        if not _login_cookie_present(Path(pc.user_data_dir), pc.name, pc.selectors):
+            log(f"[拒绝] 未检测到 {pc.name} 登录态，请先运行：.venv/bin/jobbot login --platform {pc.name}")
+            return 3
 
     start_bridge(args.port, args.config)
     if not args.no_watchdog:
         start_watchdog()
 
-    run_id = f"{pc.name}{int(time.time())}"
-    plan_url = build_plan_url(cfg, pc.name, run_id, limit=args.limit, bridge_port=args.port)
-    log(f"run={run_id}｜平台={pc.name}｜城市={','.join(c.name for c in pc.search_cities)}｜"
-        f"limit={args.limit if args.limit is not None else pc.limit_per_run}")
-    log("开浏览器跑 auto_plan（搜索→评分→招呼语，不外发）")
-    launch_browser(plan_url, profile_dir)
-
-    st = wait_run("jobbotAutoState", run_id, args.timeout)
-    if st is None:
-        # 腿起过了却没收官＝台账里可能已经有几条 `sent`（`/mark_sent` 是当场落账的），
-        # 日报不能停在上一场：刷完再退，退出码照旧是 5。
-        if not args.no_report:
-            refresh_report(cfg, 起场日, 起场时刻)
-        return 5
-    if st.get("error"):
-        log(f"[拒绝] auto_plan 出错：{st['error']}（详见存储 trace 的 error 条目）")
-        if not args.no_report:
-            refresh_report(cfg, 起场日, 起场时刻)
-        return 5
-    results = st.get("results") or []
-    passed = [r for r in results if r.get("passed")]
-    log(f"auto_plan 收官：results={len(results)}，过闸={len(passed)}")
-    for r in passed:
-        j = r.get("job") or {}
-        log(f"  ✓ {j.get('searchCity')} {j.get('company')}/{j.get('title')} "
-            f"score={r.get('score')} salary={j.get('salary')}")
-
-    if args.send:
-        if not passed:
-            log("没有过闸岗位，不发送")
-        else:
-            surl = auto_send_url(passed, run_id)
-            log(f"[外发] --send 已开：自动发送 {len(passed)} 条招呼语")
-            launch_browser(surl, profile_dir)
-            ss = wait_run("jobbotAutoSendState", run_id, args.timeout)
-            if ss is None:
-                if not args.no_report:
-                    refresh_report(cfg, 起场日, 起场时刻)   # 发送腿超时＝可能已经发出去几条，日报更该刷
-                return 5
-            if ss.get("error"):
-                log(f"[拒绝] auto_send 出错：{ss['error']}")
-                if not args.no_report:
-                    refresh_report(cfg, 起场日, 起场时刻)
-                return 5
-            recs = ss.get("records") or []
+    log(f"多平台并行启动：{','.join(names)}（各平台独立 profile/扩展状态，共用桥与台账）")
+    results = run_platforms_parallel(cfg, names, args)
+    failed = [item for item in results if item.get("code") != 0]
+    for item in results:
+        name = item.get("platform")
+        if item.get("code") != 0:
+            log(f"[失败] {name}：{item.get('error')}")
+            continue
+        plan = item.get("plan") or {}
+        passed = [r for r in (plan.get("results") or []) if r.get("passed")]
+        log(f"{name} auto_plan 收官：results={len(plan.get('results') or [])}，过闸={len(passed)}")
+        for r in passed:
+            j = r.get("job") or {}
+            log(f"  ✓ {name} {j.get('searchCity')} {j.get('company')}/{j.get('title')} "
+                f"score={r.get('score')} salary={j.get('salary')}")
+        send_state = item.get("send")
+        if args.send:
+            recs = (send_state or {}).get("records") or []
             sent = sum(1 for r in recs if r.get("status") == "sent")
-            log(f"auto_send 收官：records={len(recs)}，sent={sent}")
-    else:
-        log("未开 --send：只生成计划，未发送任何消息")
+            log(f"{name} auto_send 收官：records={len(recs)}，sent={sent}")
+        else:
+            log(f"{name} 未开 --send：只生成计划，未发送任何消息")
 
-    log("收口对账（audit_run）：")
-    proc = subprocess.run([PY, str(ROOT / "data" / "verify-20261104" / "audit_run.py")],
-                          cwd=str(ROOT), capture_output=True, text=True)
-    for line in proc.stdout.splitlines():
-        if any(t in line for t in ("已见到证据", "未见证据", "判不了", "判定汇总")):
-            print("  " + line.strip(), flush=True)
-    log(f"完成 run={run_id}（audit EXIT={proc.returncode}）")
+    if failed:
+        if not args.no_report:
+            refresh_report(cfg, 起场日, 起场时刻)
+        return 5
+
+    audit_codes = []
+    for item in results:
+        wal = item.get("wal") or str(getattr(ar, "WAL", ar.WAL_DEFAULT))
+        proc = subprocess.run(
+            [PY, str(ROOT / "data" / "verify-20261104" / "audit_run.py"), "--wal", wal],
+            cwd=str(ROOT), capture_output=True, text=True,
+        )
+        audit_codes.append(proc.returncode)
+        log(f"审计 {item.get('platform')} run={item.get('run_id')} EXIT={proc.returncode}")
+        for line in proc.stdout.splitlines():
+            if any(t in line for t in ("已见到证据", "未见证据", "判不了", "判定汇总")):
+                print("  " + line.strip(), flush=True)
     if not args.no_report:
         refresh_report(cfg, 起场日, 起场时刻)
     if not args.no_cleanup:
         cleanup_downloads()
-    return 0
+    return 0 if all(code == 0 for code in audit_codes) else 5
 
 
 if __name__ == "__main__":

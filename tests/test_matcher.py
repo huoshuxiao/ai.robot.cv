@@ -129,6 +129,28 @@ def test_exclude_keyword_lives_in_identity_fields_not_the_jd(profile, search):
         assert "排除词" in hit.reasons[0]
 
 
+def test_excluded_company_name_blocks_exact_and_suffixed_names(profile, search):
+    configured = replace(search, exclude_companies=("科悦国际",))
+    for company in ("科悦国际", "上海科悦国际科技有限公司"):
+        result = score_job(make_job(company=company), profile, configured, "大连")
+        assert result.skipped
+        assert result.score == 0
+        assert result.reasons == ["公司名命中排除词「科悦国际」，主动跳过"]
+
+
+def test_excluded_company_name_does_not_match_title_jd_or_similar_company(profile, search):
+    configured = replace(search, exclude_companies=("科悦国际",))
+    kept = [
+        make_job(company="科悦科技"),
+        make_job(company="示例科技", title="科悦国际 Java后端开发工程师"),
+        make_job(company="示例科技", description="客户是科悦国际，负责 Java 后端开发。"),
+    ]
+    for job in kept:
+        result = score_job(job, profile, configured, "大连")
+        assert not result.skipped
+        assert not any("公司名命中排除词" in reason for reason in result.reasons)
+
+
 def test_low_salary_adds_risk(profile, search):
     result = score_job(make_job(salary="5-8K"), profile, search, "大连")
     assert any("低于可接受下限" in risk for risk in result.risks)

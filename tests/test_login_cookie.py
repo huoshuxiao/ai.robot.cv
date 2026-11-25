@@ -39,6 +39,13 @@ def test_zp_at_is_login(tmp_path):
     assert _login_cookie_present(tmp_path) is True
 
 
+def test_boss_selectors_without_cookie_names_keep_defaults(tmp_path, cfg):
+    _make_cookie_db(tmp_path / "Default" / "Cookies", ["zp_token"])
+    assert _login_cookie_present(
+        tmp_path, "boss", cfg.platform("boss").selectors
+    ) is True
+
+
 def test_geek_token_in_network_path(tmp_path):
     _make_cookie_db(
         tmp_path / "Default" / "Network" / "Cookies",

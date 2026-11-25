@@ -189,7 +189,7 @@ def test_failed_leg_still_refreshes_the_report(tmp_cfg, capsys, monkeypatch):
     spec.loader.exec_module(mod)
 
     _seed(tmp_cfg, [("boss", "大连某某科技", "大连·甘井子区")])
-    monkeypatch.setattr(mod, "_login_cookie_present", lambda p: True)
+    monkeypatch.setattr(mod, "_login_cookie_present", lambda *args: True)
     monkeypatch.setattr(mod, "find_profile_instances", lambda p: [])
     monkeypatch.setattr(mod, "start_bridge", lambda port, config_path="config/config.yaml": None)
     monkeypatch.setattr(mod, "start_watchdog", lambda: None)
@@ -209,41 +209,54 @@ def test_failed_leg_still_refreshes_the_report(tmp_cfg, capsys, monkeypatch):
     assert 今日.exists() and "大连·甘井子区" in 今日.read_text(encoding="utf-8")
 
 
-def test_start_jobbot_selects_enabled_platform_and_forwards_port(monkeypatch, tmp_path, capsys):
+def test_start_jobbot_runs_enabled_platforms_in_parallel(monkeypatch, tmp_path, capsys):
     from types import SimpleNamespace
 
     import start_jobbot
 
-    platform = SimpleNamespace(
-        name="liepin",
-        user_data_dir=tmp_path / "profile",
-        search_cities=(SimpleNamespace(name="北京", code="010"),),
-        limit_per_run=4,
-    )
+    platforms = {
+        name: SimpleNamespace(
+            name=name,
+            enabled=True,
+            user_data_dir=tmp_path / name,
+            search_cities=(SimpleNamespace(name="北京", code="010"),),
+            limit_per_run=4,
+            selectors=None,
+        )
+        for name in ("boss", "zhaopin")
+    }
 
     class FakeConfig:
+        def enabled_platforms(self):
+            return ["boss", "zhaopin"]
+
         def platform(self, name=None):
-            assert name is None
-            return platform
+            return platforms[name or "boss"]
 
     calls = []
     monkeypatch.setattr(start_jobbot, "load_config", lambda path: FakeConfig())
-    monkeypatch.setattr(start_jobbot, "_login_cookie_present", lambda path: True)
-    monkeypatch.setattr(start_jobbot, "find_profile_instances", lambda path: [])
-    monkeypatch.setattr(start_jobbot, "start_bridge", lambda port, config_path: calls.append((port, config_path)))
-    monkeypatch.setattr(
-        start_jobbot,
-        "build_plan_url",
-        lambda cfg, name, run_id, limit=None, bridge_port=8765: calls.append(
-            (name, run_id, bridge_port)
-        ) or "http://x",
-    )
-    monkeypatch.setattr(start_jobbot, "launch_browser", lambda url, profile_dir: None)
-    monkeypatch.setattr(start_jobbot, "wait_run", lambda key, run_id, timeout: {"active": False, "results": []})
+    monkeypatch.setattr(start_jobbot, "_login_cookie_present", lambda *args: True)
+    monkeypatch.setattr(start_jobbot, "start_bridge", lambda port, config_path: calls.append(("bridge", port)))
+
+    def fake_parallel(cfg, names, args):
+        calls.append(("parallel", tuple(names), args.port))
+        return [
+            {"platform": name, "code": 0, "run_id": f"{name}-run", "wal": str(tmp_path / name / "state.log"),
+             "plan": {"results": []}, "send": None}
+            for name in names
+        ]
+
+    monkeypatch.setattr(start_jobbot, "run_platforms_parallel", fake_parallel)
+    audit_calls = []
+
+    def fake_audit(args, **kwargs):
+        audit_calls.append(args)
+        return SimpleNamespace(returncode=0, stdout="")
+
     monkeypatch.setattr(
         start_jobbot.subprocess,
         "run",
-        lambda *args, **kwargs: SimpleNamespace(returncode=0, stdout=""),
+        fake_audit,
     )
     monkeypatch.setattr(
         start_jobbot.sys,
@@ -253,10 +266,131 @@ def test_start_jobbot_selects_enabled_platform_and_forwards_port(monkeypatch, tm
     )
 
     assert start_jobbot.main() == 0
-    assert calls[0] == (9876, "custom.yaml")
-    name, run_id, bridge_port = calls[1]
-    assert name == "liepin" and run_id.startswith("liepin") and bridge_port == 9876
-    assert "平台=liepin" in capsys.readouterr().out
+    assert calls[0] == ("bridge", 9876)
+    assert calls[1] == ("parallel", ("boss", "zhaopin"), 9876)
+    out = capsys.readouterr().out
+    assert "多平台并行启动：boss,zhaopin" in out
+    assert "审计 boss run=boss-run EXIT=0" in out
+    assert "审计 zhaopin run=zhaopin-run EXIT=0" in out
+    audit_wals = [args[args.index("--wal") + 1] for args in audit_calls]
+    assert audit_wals == [str(tmp_path / "boss" / "state.log"),
+                          str(tmp_path / "zhaopin" / "state.log")]
+
+
+def test_selected_platform_names_supports_subset_and_rejects_disabled():
+    from types import SimpleNamespace
+
+    import start_jobbot
+    from jobbot.config import ConfigError
+
+    cfg = SimpleNamespace(
+        enabled_platforms=lambda: ["boss", "zhaopin"],
+        platform=lambda name: SimpleNamespace(enabled=name != "51job"),
+    )
+    assert start_jobbot.selected_platform_names(cfg, None) == ["boss", "zhaopin"]
+    assert start_jobbot.selected_platform_names(cfg, "zhaopin,boss") == ["zhaopin", "boss"]
+    try:
+        start_jobbot.selected_platform_names(cfg, "51job")
+    except ConfigError:
+        pass
+    else:
+        raise AssertionError("禁用平台未被拒绝")
+
+
+def test_parallel_failure_is_not_hidden(monkeypatch, tmp_path, capsys):
+    from types import SimpleNamespace
+
+    import start_jobbot
+
+    platforms = {
+        name: SimpleNamespace(name=name, enabled=True, user_data_dir=tmp_path / name, selectors=None)
+        for name in ("boss", "zhaopin")
+    }
+    cfg = SimpleNamespace(enabled_platforms=lambda: ["boss", "zhaopin"],
+                          platform=lambda name=None: platforms[name or "boss"])
+    monkeypatch.setattr(start_jobbot, "load_config", lambda path: cfg)
+    monkeypatch.setattr(start_jobbot, "_login_cookie_present", lambda *args: True)
+    monkeypatch.setattr(start_jobbot, "start_bridge", lambda *args: None)
+    monkeypatch.setattr(
+        start_jobbot, "run_platforms_parallel",
+        lambda cfg, names, args: [
+            {"platform": "boss", "code": 0, "run_id": "boss-run", "wal": "boss.log",
+             "plan": {"results": []}, "send": None},
+            {"platform": "zhaopin", "code": 5, "error": "auto_plan 超时"},
+        ],
+    )
+    reports = []
+    monkeypatch.setattr(start_jobbot, "refresh_report", lambda *args: reports.append(args))
+    monkeypatch.setattr(
+        start_jobbot.sys, "argv",
+        ["start_jobbot.py", "--config", "custom.yaml", "--no-watchdog", "--no-cleanup"],
+    )
+    assert start_jobbot.main() == 5
+    assert reports
+    assert "[失败] zhaopin：auto_plan 超时" in capsys.readouterr().out
+
+
+def test_platform_worker_uses_its_own_profile_storage(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    import start_jobbot
+
+    profile = tmp_path / "zhaopin"
+    platform = SimpleNamespace(
+        name="zhaopin", enabled=True, user_data_dir=profile,
+        search_cities=(SimpleNamespace(name="大连", code="大连"),), limit_per_run=10,
+        selectors=None,
+    )
+    cfg = SimpleNamespace(platform=lambda name=None: platform)
+    calls = []
+    monkeypatch.setattr(start_jobbot, "load_config", lambda path: cfg)
+    monkeypatch.setattr(start_jobbot, "_login_cookie_present", lambda *args: True)
+    monkeypatch.setattr(start_jobbot, "close_profile_browser", lambda p: calls.append(("close", p)))
+    monkeypatch.setattr(start_jobbot, "open_plan_browser", lambda url, p: calls.append(("open", p)))
+    monkeypatch.setattr(
+        start_jobbot, "use_extension_storage",
+        lambda p: (calls.append(("storage", p)), setattr(start_jobbot.ar, "WAL", p / "state.log")),
+    )
+    monkeypatch.setattr(
+        start_jobbot, "build_plan_url",
+        lambda cfg, name, run_id, limit=None, bridge_port=8765: calls.append(
+            ("url", name, bridge_port)
+        ) or "http://x",
+    )
+    monkeypatch.setattr(
+        start_jobbot, "wait_run",
+        lambda key, run_id, timeout: {"active": False, "results": []},
+    )
+
+    result = start_jobbot.run_platform_worker("custom.yaml", "zhaopin", False, None, 8765, 10)
+    assert result["code"] == 0 and result["platform"] == "zhaopin"
+    assert result["wal"] == str(profile / "state.log")
+    assert ("storage", profile) in calls and ("open", profile) in calls
+    assert ("url", "zhaopin", 8765) in calls
+
+
+def test_wait_run_ignores_stale_error_after_reload(monkeypatch):
+    import start_jobbot
+
+    states = iter([
+        ({"run": "r1", "active": False, "error": "wake", "updated_at": "old"}, "", True),
+        ({"run": "r1", "active": True, "error": "", "updated_at": "new-active"}, "", True),
+        ({"run": "r1", "active": False, "error": "", "updated_at": "new-done"}, "", True),
+    ])
+    monkeypatch.setattr(start_jobbot.ar, "read_state", lambda *args, **kwargs: next(states))
+    monkeypatch.setattr(start_jobbot.time, "sleep", lambda seconds: None)
+    got = start_jobbot.wait_run("jobbotAutoState", "r1", 10, after="old")
+    assert got["updated_at"] == "new-done"
+
+
+def test_use_extension_storage_selects_current_profile(tmp_path):
+    import start_jobbot
+
+    log = tmp_path / "Default" / "Local Extension Settings" / "extension-id" / "000003.log"
+    log.parent.mkdir(parents=True)
+    log.write_bytes(b"state")
+    start_jobbot.use_extension_storage(tmp_path)
+    assert start_jobbot.ar.WAL == log
 
 
 def test_start_bridge_passes_custom_config(monkeypatch, tmp_path):
