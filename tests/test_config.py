@@ -288,7 +288,10 @@ def test_profile_requires_core_skills(project, tmp_cfg):
 
 
 def test_profile_supplement_is_loaded(profile):
-    assert profile.education["note"] == "非全日制专科/本科，学信网可查，有毕业证无学位证"
+    assert profile.education["note"] == (
+        "非全日制专科/本科，学信网可查，有毕业证无学位证。"
+        "学历有要求时硬拦，全日制/统招 不投递简历"
+    )
     assert any("日语 N3" in item for item in profile.raw["languages"])
     assert any("英语" in item for item in profile.raw["languages"])
 
@@ -319,6 +322,7 @@ def test_extension_profile_carries_the_same_weaknesses(root, profile):
     """扩展里的 profile.js 是 YAML 的第二份副本，改档案不同步就报红。"""
     js = (root / "extension" / "profile.js").read_text(encoding="utf-8")
     assert "weaknesses:" in js
+    assert f'note: "{profile.education["note"]}"' in js
     block = js.split("weaknesses:", 1)[1].split("]", 1)[0]
     assert re.findall(r'"([^"]+)"', block) == list(profile.weaknesses)
 
@@ -340,16 +344,21 @@ def test_plan_filters_come_from_yaml(cfg):
     assert "大模型" in cfg.search.exclude_title
 
 
-def test_plan_filter_defaults_match_the_extension(mutate_cfg, root):
-    """YAML 删掉这两条时回落值必须与扩展 autoPlan 的内置缺省逐字相同，否则 plan-url 与手点口径会分叉。"""
-    js = (root / "extension" / "content.js").read_text(encoding="utf-8")
-    js_exclude_title = js.split('jobbot_exclude_title") || "', 1)[1].split('"', 1)[0].split(",")
-    js_title_keywords = js.split('jobbot_title_keywords") || "', 1)[1].split('"', 1)[0].split(",")
+def test_plan_filter_defaults_come_from_config(mutate_cfg):
+    """YAML 删掉这两条时由配置层补默认，并由 plan-url 显式传给扩展。"""
+    from urllib.parse import parse_qs, unquote
+
+    from jobbot.cli import build_plan_url
+
     cfg = mutate_cfg(
         lambda d: (d["search"].pop("exclude_title", None), d["search"].pop("title_keywords", None))
     )
-    assert list(cfg.search.exclude_title) == js_exclude_title
-    assert list(cfg.search.title_keywords) == js_title_keywords
+    assert list(cfg.search.exclude_title) == ["大模型", "算法", "AI"]
+    assert list(cfg.search.title_keywords) == ["Java", "后端", "服务端"]
+    url = build_plan_url(cfg, "boss", "defaults-run")
+    parsed = parse_qs(url.split("#", 1)[1], keep_blank_values=True)
+    assert unquote(parsed["jobbot_exclude_title"][0]) == "大模型,算法,AI"
+    assert unquote(parsed["jobbot_title_keywords"][0]) == "Java,后端,服务端"
 
 
 def test_exclude_keywords_in_jd_ships_and_parses(cfg):

@@ -222,6 +222,53 @@
     return null;
   }
 
+  // BEGIN zhaopinChatActivation
+  function zhaopinChatActivation(el) {
+    for (const type of ["pointerover", "pointerenter", "pointerdown", "mousedown", "pointerup", "mouseup", "click"]) {
+      el.dispatchEvent(new MouseEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        view: window,
+        button: 0,
+        buttons: type === "pointerdown" || type === "mousedown" ? 1 : 0,
+      }));
+    }
+  }
+  // END zhaopinChatActivation
+
+  async function zhaopinOpenChat(jobId) {
+    return new Promise((resolve) => {
+      const requestId = `prechat-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      const resultEvent = "jobbot:zhaopin-prechat-result";
+      const cleanup = () => window.removeEventListener(resultEvent, onResult);
+      const onResult = (event) => {
+        if (!event.detail || event.detail.requestId !== requestId) return;
+        cleanup();
+        resolve(event.detail);
+      };
+      window.addEventListener(resultEvent, onResult);
+      window.dispatchEvent(new CustomEvent("jobbot:zhaopin-prechat", {
+        detail: { requestId, jobId: String(jobId) },
+      }));
+      setTimeout(() => {
+        cleanup();
+        resolve({ ok: false, error: "职位页未响应会话事件" });
+      }, 3000);
+    });
+  }
+
+  async function activateChatButton(button, job) {
+    if (IS_ZHAOPIN) {
+      const opened = await zhaopinOpenChat(job.id);
+      if (!opened.ok) {
+        log(`官方会话事件未成功：${opened.error}，回退指针序列`);
+        zhaopinChatActivation(button.el);
+      }
+    } else {
+      button.el.click();
+    }
+  }
+
   async function requestAiResult(type, job) {
     await chrome.storage.local.set({ jobbotAiTransport: "offscreen" });
     const storedPort = await chrome.storage.local.get("jobbotBridgePort");
@@ -399,7 +446,7 @@
       },
     });
     setStatus("打开聊天页…");
-    button.el.click();
+    await activateChatButton(button, job);
     await sleep(3000);
     if (await sendHere(greeting)) {
       await finish("sent", "");
@@ -469,14 +516,24 @@
     input.dispatchEvent(new Event("change", { bubbles: true }));
   }
 
+  // BEGIN zhaopinChatInputSelector
+  function chatInputSelector() {
+    return IS_ZHAOPIN ? ".im-sender__input" : CHAT_INPUT;
+  }
+  // END zhaopinChatInputSelector
+
   async function sendHere(greeting) {
     if (!greeting) {
       setStatus("招呼语为空，拒绝发送");
       return false;
     }
-    const input = await waitFor(CHAT_INPUT, 15000);
+    const input = await waitFor(chatInputSelector(), 15000);
     if (!input) {
       setStatus("未找到聊天输入框");
+      return false;
+    }
+    if (IS_ZHAOPIN && !(await waitFor(".im-sender__send-btn", 15000))) {
+      setStatus("未找到智联发送按钮");
       return false;
     }
     setStatus("填写招呼语…");
@@ -530,7 +587,7 @@
         );
       }
     }
-    const ok = await waitForMessage(greeting, 20000);
+    const ok = await waitForMessage(greeting, IS_ZHAOPIN ? 60000 : 20000);
     setStatus(ok ? "已发送并确认气泡" : "发送后未确认到气泡");
     log(ok ? "消息气泡已出现" : "未确认到消息气泡");
     return ok;
@@ -548,10 +605,11 @@
 
   // BEGIN zhaopinSendConfirmation
   function zhaopinSendConfirmed(greeting) {
-    const snippet = greeting.slice(0, 12);
-    return qa(".im-message__bubble--me .im-msg-text, .im-message__bubble--me").some(
-      (el) => text(el).includes(snippet)
-    );
+    const wanted = greeting.replace(/\s+/g, "");
+    if (!wanted) return false;
+    return qa(
+      ".im-message__bubble--me .im-msg-text, .im-message__bubble--me, .im-session-item__preview-text"
+    ).some((el) => text(el).replace(/\s+/g, "").includes(wanted));
   }
   // END zhaopinSendConfirmation
 
@@ -827,17 +885,17 @@
     return queue;
   }
 
-  function searchUrlFor(item, runId) {
+  function searchUrlFor(item, runId, page = 1) {
     if (IS_ZHAOPIN) {
       return (
         `https://sou.zhaopin.com/?jl=${encodeURIComponent(item.city.code)}` +
-        `&kw=${encodeURIComponent(item.keyword)}&p=1` +
+        `&kw=${encodeURIComponent(item.keyword)}&p=${Math.max(1, page)}` +
         `#jobbot_auto=auto_plan&jobbot_run=${encodeURIComponent(runId)}`
       );
     }
     return (
       `https://www.zhipin.com/web/geek/job?query=${encodeURIComponent(item.keyword)}` +
-      `&city=${encodeURIComponent(item.city.code)}` +
+      `&city=${encodeURIComponent(item.city.code)}&page=${Math.max(1, page)}` +
       `#jobbot_auto=auto_plan&jobbot_run=${encodeURIComponent(runId)}`
     );
   }
@@ -1169,6 +1227,9 @@
           run: state.run,
           mode: state.mode,
           limit: state.limit,
+          maxPages: state.maxPages,
+          page: state.page,
+          queueIndex: state.queueIndex,
           queue: state.queue,
           results: state.results,
           skipped: state.skipped || [],
@@ -1186,18 +1247,45 @@
     setStatus(`自动计划完成：${state.results.length}/${state.limit} 条，已导出`);
   }
 
-  async function advanceAutoPlan(state) {
-    state.queueIndex += 1;
-    if (state.results.length >= state.limit || state.queueIndex >= state.queue.length) {
-      await finishAutoPlan(state);
+  // BEGIN autoPlanNextAction
+  function autoPlanNextAction(state, allowPage = true) {
+    if ((state.results || []).length >= state.limit) return { action: "done" };
+    const page = Number(state.page) || 1;
+    const maxPages = Number(state.maxPages) || 5;
+    if (allowPage && page < maxPages) return { action: "page", page: page + 1 };
+    const queueIndex = (state.queueIndex || 0) + 1;
+    if (queueIndex >= (state.queue || []).length) return { action: "done" };
+    return { action: "queue", queueIndex };
+  }
+  // END autoPlanNextAction
+
+  async function advanceAutoPlan(state, allowPage = true) {
+    const next = autoPlanNextAction(state, allowPage);
+    if (next.action === "done") {
+      await finishAutoPlan(
+        state,
+        state.results.length >= state.limit ? "已达到每轮上限" : "搜索队列与分页已耗尽"
+      );
       return;
     }
-    const item = state.queue[state.queueIndex];
+    if (next.action === "page") {
+      state.page = next.page;
+      state.phase = "search";
+      traceStep(state, "next-page", `${state.page}/${state.maxPages}`);
+      await saveAuto(state);
+      setStatus(`下一页：${state.queue[state.queueIndex].city.name} / ${state.queue[state.queueIndex].keyword}（${state.page}/${state.maxPages}）`);
+      await sleep(800);
+      location.href = searchUrlFor(state.queue[state.queueIndex], state.run, state.page);
+      return;
+    }
+    state.queueIndex = next.queueIndex;
+    state.page = 1;
     state.phase = "search";
     await saveAuto(state);
+    const item = state.queue[state.queueIndex];
     setStatus(`下一搜索：${item.city.name} / ${item.keyword}`);
     await sleep(800);
-    location.href = searchUrlFor(item, state.run);
+    location.href = searchUrlFor(item, state.run, state.page);
   }
 
   function traceStep(state, step, extra) {
@@ -1246,6 +1334,12 @@
   }
   // END autoPlanCanResume
 
+  // BEGIN planCompanyTitleDuplicate
+  function planCompanyTitleDuplicate(state, job) {
+    return (state.results || []).some((item) => sameCompanyTitle(item.job, job));
+  }
+  // END planCompanyTitleDuplicate
+
   // BEGIN companyExclusionHit
   function companyExclusionHit(job, companies) {
     const company = (job.company || "").replace(/\s+/g, "").toLowerCase();
@@ -1270,20 +1364,40 @@
       const stored = await chrome.storage.local.get(AUTO_KEY);
       state = stored[AUTO_KEY];
       if (!state || state.run !== runId) {
-        const cities = parseCities(params.get("jobbot_cities"));
-        const keywords = parseList(params.get("jobbot_keywords"));
+        const required = (name) => {
+          if (!params.has(name)) throw new Error(`自动计划缺少配置参数 ${name}`);
+          return params.get(name);
+        };
+        const cities = parseCities(required("jobbot_cities"));
+        const keywords = parseList(required("jobbot_keywords"));
         if (!cities.length || !keywords.length) {
           setStatus("自动计划缺少城市或关键词");
           return;
         }
-        const limit = Number(params.get("jobbot_limit") || 3);
+        const limit = Number(required("jobbot_limit"));
+        const maxPages = parseInt(required("jobbot_max_pages"), 10);
+        const dedupeDays = Number(required("jobbot_dedupe_days"));
+        const minIntervalSeconds = Number(required("jobbot_min_interval_seconds"));
+        const maxIntervalSeconds = Number(required("jobbot_max_interval_seconds"));
+        const titleKeywords = parseList(required("jobbot_title_keywords"));
+        if (!Number.isInteger(limit) || limit < 1 || !Number.isInteger(maxPages) || maxPages < 1) {
+          throw new Error("jobbot_limit / jobbot_max_pages 必须是正整数");
+        }
+        if (!Number.isFinite(dedupeDays) || dedupeDays < 0 ||
+            !Number.isFinite(minIntervalSeconds) || !Number.isFinite(maxIntervalSeconds) ||
+            minIntervalSeconds < 0 || maxIntervalSeconds < minIntervalSeconds) {
+          throw new Error("去重天数或发送间隔配置无效");
+        }
+        if (!titleKeywords.length) throw new Error("jobbot_title_keywords 不能为空");
         state = {
           run: runId,
           mode: "auto_plan",
           platform: PLATFORM,
           active: true,
           phase: "search",
-          limit: Math.max(1, limit),
+          limit,
+          maxPages,
+          page: 1,
           cities,
           keywords,
           queue: buildQueue(cities, keywords),
@@ -1291,21 +1405,15 @@
           results: [],
           skipped: [],
           handled: [],
-          exclude: parseList(
-            params.get("jobbot_exclude") || "销售,保险,教育,在校,应届,实习"
-          ),
-          excludeCompanies: parseList(params.get("jobbot_exclude_companies") || ""),
-          excludeTitle: parseList(
-            params.get("jobbot_exclude_title") || "大模型,算法,AI"
-          ),
-          dedupeDays: Number(params.get("jobbot_dedupe_days") || 7),
-          minIntervalSeconds: Math.max(0, Number(params.get("jobbot_min_interval_seconds") || 0)),
-          maxIntervalSeconds: Math.max(0, Number(params.get("jobbot_max_interval_seconds") || 0)),
+          exclude: parseList(required("jobbot_exclude")),
+          excludeCompanies: parseList(required("jobbot_exclude_companies")),
+          excludeTitle: parseList(required("jobbot_exclude_title")),
+          dedupeDays,
+          minIntervalSeconds,
+          maxIntervalSeconds,
           duplicates: [],
           filtered: [],
-          titleKeywords: parseList(
-            params.get("jobbot_title_keywords") || "Java,后端,服务端"
-          ),
+          titleKeywords,
         };
         await saveAuto(state);
       }
@@ -1334,9 +1442,11 @@
         }
       }
       state.dedupeDays = state.dedupeDays || 7;
+      state.maxPages = Math.max(1, Number(state.maxPages) || 5);
+      state.page = Math.max(1, Number(state.page) || 1);
       state.duplicates = state.duplicates || [];
       ensurePanel();
-      setStatus(`自动搜索 ${state.queueIndex + 1}/${state.queue.length}`);
+      setStatus(`自动搜索 ${state.queueIndex + 1}/${state.queue.length} · 页 ${state.page}/${state.maxPages}`);
       const card = await waitForCardsTraced(state, 60000);
       if (card && !cipherMap) await waitForCipherMap(8000);
       const queueItem = state.queue && state.queue[state.queueIndex];
@@ -1344,7 +1454,7 @@
       traceStep(state, card ? "cards-ok" : "cards-none");
       await saveAuto(state);
       if (!card) {
-        await advanceAutoPlan(state);
+        await advanceAutoPlan(state, false);
         return;
       }
       // 先扫整页候选：被分数闸拦下的只记 skipped，不占 limit；只有 passed=true 才计数。
@@ -1355,7 +1465,11 @@
         const whyRejected = (job) => {
           if (!job.id) return "卡片没取到职位编号";
           if (state.handled.includes(job.id)) return "本轮已处理过";
+          if (planCompanyTitleDuplicate(state, job)) return "同公司同职位已在本轮计划，不重复占额";
           if (job.alreadyChat) return "平台显示已沟通";
+          if (planCity && job.area && !job.area.includes(planCity)) {
+            return `职位城市「${job.area}」不在搜索城市「${planCity}」`;
+          }
           const excludedCompanies = companyExclusionHit(job, state.excludeCompanies || []);
           if (excludedCompanies.length) {
             return `公司名命中排除词「${excludedCompanies.join("、")}」，主动跳过`;
@@ -1434,7 +1548,7 @@
           traceStep(
             state,
             "filtered",
-            `${fresh.length} 条被筛掉（本页第 ${state.queueIndex + 1} 趟，去重后累计 ${state.filtered.length} 条）：` +
+            `${fresh.length} 条被筛掉（本页第 ${state.queueIndex + 1} 趟/页 ${state.page}/${state.maxPages}，去重后累计 ${state.filtered.length} 条）：` +
               `${fresh.slice(0, 3).map((r) => `${(r.company || "").slice(0, 10)}→${r.reason}`).join("｜")}`
           );
           await saveAuto(state);
@@ -1631,6 +1745,32 @@
     setStatus(`自动发送完成：${sent}/${state.jobs.length}，已导出结果`);
   }
 
+  // BEGIN autoSendTiming
+  function autoSendWaitMs(state, now = Date.now()) {
+    return Math.max(0, (Number(state && state.nextSendAt) || 0) - now);
+  }
+
+  async function withAutoSendLock(state, operation) {
+    const name = `jobbot-auto-send:${PLATFORM}:${(state && state.run) || "unknown"}`;
+    if (navigator.locks && navigator.locks.request) {
+      return navigator.locks.request(name, operation);
+    }
+    return operation();
+  }
+
+  async function waitForAutoSendTurn(state) {
+    const stored = await chrome.storage.local.get(AUTO_SEND_KEY);
+    const latest = stored[AUTO_SEND_KEY];
+    const current = latest && latest.run === state.run ? latest : state;
+    const waitMs = autoSendWaitMs(current);
+    if (waitMs > 0) {
+      setStatus(`等待发送间隔 ${Math.ceil(waitMs / 1000)} 秒…`);
+      await sleep(waitMs);
+    }
+    return current;
+  }
+  // END autoSendTiming
+
   async function armSendWatchdog(index, jobId, run) {
     // 单条发不出去时（找不到确认、聊天页没起来）整个发送腿会永远停在当下这格——11-16 18:27 就卡在 index=1。
     // 90 秒还没推进就记 failed 并前进；推进了（index 变了）就什么都不做。
@@ -1687,8 +1827,12 @@
     }
     const next = state.jobs[state.index];
     const delayMs = autoSendDelayMs(state);
+    state.nextSendAt = Date.now() + delayMs;
+    await saveAutoSend(state);
     setStatus(`下一条 ${state.index + 1}/${state.jobs.length}（等待 ${Math.ceil(delayMs / 1000)} 秒）`);
     if (delayMs > 0) await sleep(delayMs);
+    state.nextSendAt = 0;
+    await saveAutoSend(state);
     location.href =
       next.job.url + `#jobbot_auto=auto_send&jobbot_run=${encodeURIComponent(state.run)}`;
   }
@@ -1738,6 +1882,13 @@
   // END autoSendDuplicateAction
 
   async function autoSendCurrent(state) {
+    await withAutoSendLock(state, async () => {
+      state = await waitForAutoSendTurn(state);
+      await autoSendCurrentUnlocked(state);
+    });
+  }
+
+  async function autoSendCurrentUnlocked(state) {
     const current = state.jobs[state.index];
     if (!current) {
       await finishAutoSend(state);
@@ -1811,7 +1962,7 @@
       },
     });
     setStatus(`点击${button.label}…`);
-    button.el.click();
+    await activateChatButton(button, current.job);
     await sleep(2500);
 
     const modal = qa(".dialog-wrap, .dialog-container, .deliver-greeting-modal").find(visible);
@@ -1850,6 +2001,11 @@
       setStatus("已发送默认招呼，进入聊天…");
       continueButton.click();
       await sleep(2500);
+    }
+    if (IS_ZHAOPIN && location.hostname !== "i.zhaopin.com") {
+      setStatus("等待聊天页发送 AI 招呼…");
+      await armSendWatchdog(state.index, current.job.id, state.run);
+      return;
     }
     if (await sendHere(current.greeting)) {
       await autoSendAdvance(state, true, "");
@@ -2045,23 +2201,28 @@
     setGreeting(state.greeting);
     if (pendingChat.auto === "send") {
       setStatus("聊天页：自动发送…");
-      const ok = await sendHere(state.greeting);
+      let sendState = null;
       if (pendingChat.autoSend) {
-        const { [AUTO_SEND_KEY]: sendState } = await chrome.storage.local.get(
-          AUTO_SEND_KEY
-        );
-        if (sendState && sendState.active) {
-          await autoSendAdvance(
-            sendState,
-            ok,
-            ok ? "" : "未确认到消息气泡"
-          );
+        const stored = await chrome.storage.local.get(AUTO_SEND_KEY);
+        sendState = stored[AUTO_SEND_KEY];
+      }
+      await withAutoSendLock(sendState || { run: `pending:${pendingChat.job.id}` }, async () => {
+        if (sendState) sendState = await waitForAutoSendTurn(sendState);
+        const ok = await sendHere(state.greeting);
+        if (pendingChat.autoSend) {
+          if (sendState && sendState.active) {
+            await autoSendAdvance(
+              sendState,
+              ok,
+              ok ? "" : "未确认到消息气泡"
+            );
+          } else {
+            await finish(ok ? "sent" : "unconfirmed", ok ? "" : "未确认到消息气泡");
+          }
         } else {
           await finish(ok ? "sent" : "unconfirmed", ok ? "" : "未确认到消息气泡");
         }
-      } else {
-        await finish(ok ? "sent" : "unconfirmed", ok ? "" : "未确认到消息气泡");
-      }
+      });
     } else {
       setStatus("聊天页：请确认后点击发送");
       q("#jb-send", panelEl).onclick = async () => {

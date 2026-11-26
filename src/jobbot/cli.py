@@ -496,6 +496,7 @@ def build_plan_url(
         "jobbot_cities": ",".join(f"{c.code}:{c.name}" for c in cities),
         "jobbot_keywords": ",".join(keywords),
         "jobbot_limit": str(limit if limit is not None else pc.limit_per_run),
+        "jobbot_max_pages": str(cfg.search.max_pages),
         "jobbot_exclude": ",".join(cfg.search.exclude_keywords),
         "jobbot_exclude_companies": ",".join(cfg.search.exclude_companies),
         "jobbot_exclude_title": ",".join(cfg.search.exclude_title),
@@ -526,6 +527,8 @@ def cmd_plan_url(args, cfg: Config, profile: Profile) -> int:
               file=sys.stderr)
         print(f"  jobbot_limit           ← platforms.{platform_name}.limit_per_run = {pc.limit_per_run}"
               + (f"（本次被 --limit {args.limit} 覆盖）" if args.limit is not None else ""),
+              file=sys.stderr)
+        print(f"  jobbot_max_pages       ← search.max_pages = {cfg.search.max_pages}",
               file=sys.stderr)
         print(f"  jobbot_exclude         ← search.exclude_keywords（{len(cfg.search.exclude_keywords)} 条）",
               file=sys.stderr)

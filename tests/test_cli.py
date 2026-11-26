@@ -207,6 +207,7 @@ def test_plan_url_carries_every_config_value(tmp_cfg, capsys):
     )
     assert params["jobbot_keywords"] == ",".join(tmp_cfg.search.keywords)
     assert params["jobbot_limit"] == str(boss.limit_per_run)
+    assert params["jobbot_max_pages"] == str(tmp_cfg.search.max_pages)
     assert params["jobbot_exclude"] == ",".join(tmp_cfg.search.exclude_keywords)
     assert params["jobbot_exclude_companies"] == ",".join(tmp_cfg.search.exclude_companies)
     assert params["jobbot_exclude_title"] == ",".join(tmp_cfg.search.exclude_title)
@@ -246,6 +247,7 @@ def test_plan_url_explain_names_the_config_source(tmp_cfg, capsys):
     for token in (
         "platforms.boss.cities",
         "search.keywords",
+        "search.max_pages",
         "search.exclude_keywords",
         "search.exclude_companies",
         "search.exclude_title",

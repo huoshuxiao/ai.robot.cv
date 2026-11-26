@@ -172,7 +172,7 @@ def test_zhaopin_extension_matches_search_root(tmp_cfg):
     root = Path(__file__).resolve().parents[1]
     manifest = json.loads((root / "extension" / "manifest.json").read_text(encoding="utf-8"))
     content = (root / "extension" / "content.js").read_text(encoding="utf-8")
-    assert manifest["version"] == "0.5.58"
+    assert manifest["version"] == "0.5.66"
     assert "offscreen" in manifest["permissions"]
     assert "https://i.zhaopin.com/*" in manifest["host_permissions"]
     assert "https://i.zhaopin.com/im*" in manifest["content_scripts"][0]["matches"]
@@ -187,11 +187,32 @@ def test_zhaopin_extension_matches_search_root(tmp_cfg):
     assert ".summary-planes__prechat" in content
     assert "const numeric = match[1].match(/J(\\d+)$/);" in content
     assert "autoSendCanResume" in content
-    assert 'params.get("jobbot_exclude_companies")' in content
+    assert 'required("jobbot_exclude_companies")' in content
+    assert 'required("jobbot_max_pages")' in content
+    assert "autoPlanNextAction" in content
+    assert "planCompanyTitleDuplicate(state, job)" in content
+    assert 'required("jobbot_limit")' in content
+    assert 'required("jobbot_max_pages")' in content
+    assert "nextSendAt" in content
+    assert "navigator.locks.request" in content
+    assert "职位城市「${job.area}」不在搜索城市「${planCity}」" in content
     assert "companyExclusionHit(job, state.excludeCompanies || [])" in content
     assert "公司名命中排除词" in content
     assert "zhaopinSendConfirmed" in content
+    assert 'IS_ZHAOPIN && location.hostname !== "i.zhaopin.com"' in content
+    assert "zhaopinChatActivation(button.el)" in content
+    assert "await activateChatButton(button, current.job)" in content
+    assert 'waitFor(".im-sender__send-btn", 15000)' in content
+    assert "await waitFor(chatInputSelector(), 15000)" in content
+    assert 'const resultEvent = "jobbot:zhaopin-prechat-result"' in content
+    assert 'new CustomEvent("jobbot:zhaopin-prechat"' in content
+    main = (root / "extension" / "zhaopin.js").read_text(encoding="utf-8")
+    assert 'eventName: "preChat"' in main
+    assert "String(job.positionId) !== jobId" in main
+    assert "jobbot:zhaopin-prechat-result" in main
     assert ".im-message__bubble--me .im-msg-text" in content
+    assert ".im-session-item__preview-text" in content
+    assert "IS_ZHAOPIN ? 60000 : 20000" in content
     assert "document.body.innerText.includes(snippet)" not in content
     assert ".deliver-greeting-modal" in content
     assert "sendButton.disabled" in content
@@ -208,6 +229,139 @@ def test_zhaopin_extension_matches_search_root(tmp_cfg):
     assert "offscreen_ai_result" in (root / "extension" / "offscreen.js").read_text(encoding="utf-8")
 
 
+def test_zhaopin_widget_prechat_checks_job_identity(root):
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if node is None:
+        import pytest
+        pytest.skip("node 不可用")
+    source = (root / "extension" / "zhaopin.js").read_text(encoding="utf-8")
+    script = f"""
+      const vm = require('vm');
+      const source = {json.dumps(source)};
+      const run = (positionId) => {{
+        const listeners = {{}};
+        const posts = [];
+        const results = [];
+        const window = {{
+          addEventListener: (name, fn) => {{(listeners[name] ||= []).push(fn);}},
+          dispatchEvent: (event) => {{(listeners[event.type] || []).forEach((fn) => fn(event));}},
+          setInterval: () => 0,
+          __INITIAL_STATE__: {{
+            jobDetail: {{detailedPosition: {{
+              positionId, cityId: 530, number: 'CC120543470J40982393815',
+              companyRootId: 12054347, staff: {{id: 1114053190}}, name: 'JAVA后端工程师-北京',
+              companyId: 12054347, hasAppliedPosition: true, rpoProxy: false,
+              subJobTypeLevel: '9000300110000',
+            }}}},
+            reportData: {{preactionid: 'action'}}, passportWidgetRefer: 'refer',
+          }},
+          zpWidget: {{postMessage: (...args) => posts.push(args)}},
+        }};
+        class CustomEvent {{
+          constructor(type, init) {{this.type = type;this.detail = init.detail;}}
+        }}
+        window.addEventListener('jobbot:zhaopin-prechat-result', (event) => results.push(event.detail));
+        const context = {{
+          window, document: {{querySelectorAll: () => [], documentElement: {{}}}},
+          MutationObserver: class {{observe() {{}}}}, setInterval: () => 0, CustomEvent,
+        }};
+        vm.runInNewContext(source, context);
+        window.dispatchEvent(new CustomEvent('jobbot:zhaopin-prechat', {{
+          detail: {{requestId: 'r1', jobId: '40982393815'}},
+        }}));
+        return {{posts, results}};
+      }};
+      const good = run(40982393815);
+      if (good.posts.length !== 1 || !good.results[0].ok) throw new Error('匹配岗位未调用官方会话事件');
+      const payload = good.posts[0][1];
+      if (payload.jobId !== 40982393815 || payload.staffId !== 1114053190 ||
+          payload.jobNumbers[0] !== 'CC120543470J40982393815') {{
+        throw new Error('会话载荷没有绑定目标岗位');
+      }}
+      const bad = run(999);
+      if (bad.posts.length !== 0 || bad.results[0].ok) throw new Error('错岗位仍被放行');
+      console.log('ZHAOPIN_WIDGET_PRECHAT_POS=1 NEG=1 RED=0');
+    """
+    result = subprocess.run([node, "-e", script], text=True, capture_output=True)
+    assert result.returncode == 0, result.stderr
+    assert "POS=1 NEG=1 RED=0" in result.stdout
+
+
+def test_zhaopin_chat_input_selector_ignores_extension_panel(root):
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if node is None:
+        import pytest
+        pytest.skip("node 不可用")
+    content = (root / "extension" / "content.js").read_text(encoding="utf-8")
+    body = content.split("// BEGIN zhaopinChatInputSelector", 1)[1].split(
+        "// END zhaopinChatInputSelector", 1
+    )[0]
+    script = f"""
+      const body = {json.dumps(body)};
+      const run = (source, isZhaopin) => new Function(
+        'IS_ZHAOPIN', 'CHAT_INPUT', source + '\\nreturn chatInputSelector();'
+      )(isZhaopin, 'textarea, .chat-input');
+      if (run(body, true) !== '.im-sender__input') throw new Error('智联未锁定平台输入框');
+      if (run(body, false) !== 'textarea, .chat-input') throw new Error('BOSS 输入框口径被改');
+      const broken = body.replace('".im-sender__input"', '"textarea"');
+      if (broken === body || run(broken, true) !== 'textarea') throw new Error('负对照没有命中旧选择器');
+      console.log('ZHAOPIN_CHAT_INPUT_POS=2 NEG=1 RED=0');
+    """
+    result = subprocess.run([node, "-e", script], text=True, capture_output=True)
+    assert result.returncode == 0, result.stderr
+    assert "POS=2 NEG=1 RED=0" in result.stdout
+
+
+def test_zhaopin_chat_button_requires_pointer_sequence(root):
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if node is None:
+        import pytest
+        pytest.skip("node 不可用")
+    content = (root / "extension" / "content.js").read_text(encoding="utf-8")
+    body = content.split("// BEGIN zhaopinChatActivation", 1)[1].split(
+        "// END zhaopinChatActivation", 1
+    )[0]
+    script = f"""
+      const body = {json.dumps(body)};
+      const run = (source) => {{
+        const events = [];
+        const el = {{dispatchEvent: (event) => events.push(event)}};
+        class MouseEvent {{
+          constructor(type, init) {{Object.assign(this, {{type}}, init);}}
+        }}
+        new Function('MouseEvent', 'window', 'el', source + '\\nzhaopinChatActivation(el);')(
+          MouseEvent, {{}}, el
+        );
+        return events;
+      }};
+      const expected = ['pointerover', 'pointerenter', 'pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'];
+      const got = run(body);
+      if (JSON.stringify(got.map((event) => event.type)) !== JSON.stringify(expected)) {{
+        throw new Error('智联沟通按钮事件序列不完整');
+      }}
+      if (!got.every((event) => event.bubbles && event.cancelable && event.button === 0)) {{
+        throw new Error('指针事件参数不完整');
+      }}
+      const broken = body.replace(', "click"', '');
+      if (broken === body || run(broken).length !== expected.length - 1) {{
+        throw new Error('负对照没有真实摘掉 click 事件');
+      }}
+      console.log('ZHAOPIN_CHAT_ACTIVATION_POS=1 NEG=1 RED=0');
+    """
+    result = subprocess.run([node, "-e", script], text=True, capture_output=True)
+    assert result.returncode == 0, result.stderr
+    assert "POS=1 NEG=1 RED=0" in result.stdout
+
+
 def test_zhaopin_send_confirmation_requires_own_bubble(root):
     import shutil
     import subprocess
@@ -222,14 +376,129 @@ def test_zhaopin_send_confirmation_requires_own_bubble(root):
     )[0]
     script = f"""
       const greeting = "我是孙文昆，看到贵司要做Java后端开发及系统迁移。";
-      let bubbles = [];
-      const qa = (selector) => selector.includes(".im-message__bubble--me") ? bubbles : [];
+      let candidates = [];
+      const qa = (selector) => selector.includes(".im-message__bubble--me") ? candidates : [];
       const text = (el) => el.textContent;
       {body}
       if (zhaopinSendConfirmed(greeting)) throw new Error("输入框正文被误判为已发送");
-      bubbles = [{{textContent: greeting}}];
+      candidates = [{{textContent: greeting}}];
       if (!zhaopinSendConfirmed(greeting)) throw new Error("真实本人气泡未确认");
-      console.log("ZHAOPIN_CONFIRM_TEETH=2 RED=0");
+      candidates = [{{textContent: greeting}}];
+      if (!zhaopinSendConfirmed(greeting)) throw new Error("会话预览里的完整正文未确认");
+      candidates = [{{textContent: "我是孙文昆，看到贵司要做"}}];
+      if (zhaopinSendConfirmed(greeting)) throw new Error("通用开头被误判为完整正文");
+      console.log("ZHAOPIN_CONFIRM_TEETH=4 RED=0");
+    """
+    result = subprocess.run([node, "-e", script], text=True, capture_output=True)
+    assert result.returncode == 0, result.stderr
+    assert "RED=0" in result.stdout
+
+
+def test_auto_plan_pagination_action(root):
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if node is None:
+        import pytest
+        pytest.skip("node 不可用")
+    content = (root / "extension" / "content.js").read_text(encoding="utf-8")
+    body = content.split("// BEGIN autoPlanNextAction", 1)[1].split(
+        "// END autoPlanNextAction", 1
+    )[0]
+    script = f"""
+      {body}
+      const base = {{results: [], limit: 10, page: 1, maxPages: 5, queueIndex: 0, queue: [{{}},{{}}]}};
+      const cases = [
+        [base, true, {{action: 'page', page: 2}}],
+        [{{...base, page: 5}}, true, {{action: 'queue', queueIndex: 1}}],
+        [{{...base, page: 1}}, false, {{action: 'queue', queueIndex: 1}}],
+        [{{...base, results: Array(10)}}, true, {{action: 'done'}}],
+        [{{...base, page: 5, queueIndex: 1}}, true, {{action: 'done'}}],
+      ];
+      for (const [state, allowPage, want] of cases) {{
+        const got = autoPlanNextAction(state, allowPage);
+        if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error(JSON.stringify({{state, got, want}}));
+      }}
+      console.log('AUTO_PLAN_PAGINATION_CASES=5 RED=0');
+    """
+    result = subprocess.run([node, "-e", script], text=True, capture_output=True)
+    assert result.returncode == 0, result.stderr
+    assert "RED=0" in result.stdout
+
+
+def test_auto_send_timing_guard(root):
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if node is None:
+        import pytest
+        pytest.skip("node 不可用")
+    content = (root / "extension" / "content.js").read_text(encoding="utf-8")
+    body = content.split("// BEGIN autoSendTiming", 1)[1].split(
+        "// END autoSendTiming", 1
+    )[0]
+    script = f"""
+      const PLATFORM = 'boss';
+      const AUTO_SEND_KEY = 'jobbotAutoSendState';
+      let tail = Promise.resolve();
+      const navigator = {{locks: {{request: (name, operation) => {{
+        const result = tail.then(operation);
+        tail = result.catch(() => {{}});
+        return result;
+      }}}}}};
+      let active = 0;
+      let maxActive = 0;
+      {body}
+      if (autoSendWaitMs({{nextSendAt: 1000}}, 0) !== 1000) throw new Error('未来闸值算错');
+      if (autoSendWaitMs({{nextSendAt: 1000}}, 1200) !== 0) throw new Error('过期闸值未放行');
+      const operation = async () => {{
+        active += 1;
+        maxActive = Math.max(maxActive, active);
+        await new Promise(resolve => setTimeout(resolve, 20));
+        active -= 1;
+      }};
+      await Promise.all([
+        withAutoSendLock({{run: 'r1'}}, operation),
+        withAutoSendLock({{run: 'r1'}}, operation),
+      ]);
+      if (maxActive !== 1) throw new Error('并发标签页绕过单飞锁');
+      console.log('AUTO_SEND_TIMING_CASES=3 RED=0');
+    """
+    result = subprocess.run([node, "-e", script], text=True, capture_output=True)
+    assert result.returncode == 0, result.stderr
+    assert "RED=0" in result.stdout
+
+
+def test_plan_company_title_duplicate_does_not_consume_limit(root):
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if node is None:
+        import pytest
+        pytest.skip("node 不可用")
+    content = (root / "extension" / "content.js").read_text(encoding="utf-8")
+    body = content.split("// BEGIN planCompanyTitleDuplicate", 1)[1].split(
+        "// END planCompanyTitleDuplicate", 1
+    )[0]
+    script = f"""
+      const normText = (value) => (value || "").replace(/\\s+/g, "").toLowerCase();
+      const sameCompanyTitle = (a, b) =>
+        normText(a.company) === normText(b.company) && normText(a.title) === normText(b.title);
+      {body}
+      const state = {{results: [{{job: {{company: '粤辉人力', title: 'Java工程师'}}}}]}};
+      if (!planCompanyTitleDuplicate(state, {{company: ' 粤辉人力 ', title: ' java工程师 '}})) {{
+        throw new Error('同公司同职位未去重');
+      }}
+      if (planCompanyTitleDuplicate(state, {{company: '粤辉人力', title: 'Java高级工程师'}})) {{
+        throw new Error('不同职位被误去重');
+      }}
+      if (planCompanyTitleDuplicate(state, {{company: '别家公司', title: 'Java工程师'}})) {{
+        throw new Error('不同公司被误去重');
+      }}
+      console.log('PLAN_COMPANY_TITLE_CASES=3 RED=0');
     """
     result = subprocess.run([node, "-e", script], text=True, capture_output=True)
     assert result.returncode == 0, result.stderr
@@ -245,4 +514,5 @@ def test_zhaopin_plan_url_uses_zhaopin_search_template(tmp_cfg, capsys):
     assert code == 0
     assert out.startswith("https://sou.zhaopin.com/?jl=")
     assert "jobbot_run=zp-url" in out and "jobbot_bridge_port=9876" in out
+    assert "jobbot_max_pages=" in out
     assert "jobbot_exclude_companies=" in out
