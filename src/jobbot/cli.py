@@ -18,6 +18,7 @@ from .adapters import (
     AdapterError,
     BossAdapter,
     FixtureAdapter,
+    Job51Adapter,
     LoginRequired,
     RiskControlDetected,
     SelectorError,
@@ -72,6 +73,8 @@ def _make_adapter(
         return BossAdapter(*common, headless=headless, debug_dir=cfg.storage.debug_dir)
     if pc.name == "zhaopin":
         return ZhaopinAdapter(*common, headless=headless, debug_dir=cfg.storage.debug_dir)
+    if pc.name == "51job":
+        return Job51Adapter(*common, headless=headless, debug_dir=cfg.storage.debug_dir)
     raise ConfigError(f"平台 {pc.name} 尚未实现适配器")
 
 
@@ -506,7 +509,9 @@ def build_plan_url(
         "jobbot_max_interval_seconds": str(cfg.defaults.max_interval_seconds),
         "jobbot_bridge_port": str(bridge_port),
     }
-    base = template.format(query=quote(keywords[0]), city_code=cities[0].code)
+    base = template.format(
+        query=quote(keywords[0]), city_code=cities[0].code, city_name=quote(cities[0].name)
+    )
     return f"{base}#" + "&".join(f"{k}={quote(v, safe=':,')}" for k, v in params.items())
 
 

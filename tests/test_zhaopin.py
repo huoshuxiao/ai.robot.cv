@@ -172,7 +172,7 @@ def test_zhaopin_extension_matches_search_root(tmp_cfg):
     root = Path(__file__).resolve().parents[1]
     manifest = json.loads((root / "extension" / "manifest.json").read_text(encoding="utf-8"))
     content = (root / "extension" / "content.js").read_text(encoding="utf-8")
-    assert manifest["version"] == "0.5.66"
+    assert manifest["version"] == "0.5.74"
     assert "offscreen" in manifest["permissions"]
     assert "https://i.zhaopin.com/*" in manifest["host_permissions"]
     assert "https://i.zhaopin.com/im*" in manifest["content_scripts"][0]["matches"]

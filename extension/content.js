@@ -17,11 +17,17 @@
     location.hostname === "www.zhaopin.com" ||
     location.hostname === "sou.zhaopin.com" ||
     location.hostname === "i.zhaopin.com";
-  const PLATFORM = IS_ZHAOPIN ? "zhaopin" : "boss";
-  const CARD = IS_ZHAOPIN ? ".job-card, .joblist-box__item" : ".job-card-wrap";
-  const CHAT_BTN = IS_ZHAOPIN
-    ? ".summary-planes__prechat, .job-detail__button, a[href*='chat']"
-    : ".btn-startchat, .op-btn-chat";
+  const IS_51JOB =
+    location.hostname === "www.51job.com" ||
+    location.hostname === "we.51job.com" ||
+    location.hostname === "jobs.51job.com";
+  const PLATFORM = IS_51JOB ? "51job" : (IS_ZHAOPIN ? "zhaopin" : "boss");
+  const CARD = IS_51JOB ? ".joblist-item" : (IS_ZHAOPIN ? ".job-card, .joblist-box__item" : ".job-card-wrap");
+  const CHAT_BTN = IS_51JOB
+    ? ".btn.apply"
+    : (IS_ZHAOPIN
+      ? ".summary-planes__prechat, .job-detail__button, a[href*='chat']"
+      : ".btn-startchat, .op-btn-chat");
   const CHAT_INPUT = IS_ZHAOPIN
     ? "textarea, .chat-input, [contenteditable='true']"
     : "div.chat-input[contenteditable='true'], .chat-input[contenteditable='true'], #chat-input[contenteditable='true'], .dialog-wrap [contenteditable='true'], .dialog-container [contenteditable='true'], .dialog-wrap textarea, .dialog-container textarea, textarea[placeholder*='问题']";
@@ -168,7 +174,34 @@
     };
   }
 
+  function job51JobFromCard(card) {
+    let data = {};
+    try {
+      data = JSON.parse(q("[sensorsdata]", card).getAttribute("sensorsdata") || "{}");
+    } catch (_) {}
+    const id = String(data.jobId || "");
+    const area = text(q(".area", card));
+    const city = area.split("·")[0].split(" ")[0];
+    const slugs = {大连: "dalian", 北京: "beijing", 上海: "shanghai", 广州: "guangzhou", 深圳: "shenzhen", 杭州: "hangzhou", 苏州: "suzhou", 南京: "nanjing", 厦门: "xiamen", 珠海: "zhuhai"};
+    return {
+      id,
+      platform: PLATFORM,
+      url: id ? `https://jobs.51job.com/${slugs[city] || "all"}/${id}.html` : "",
+      title: text(q(".jname", card)),
+      company: text(q(".cname", card)),
+      salary: text(q(".sal", card)),
+      salaryRaw: text(q(".sal", card)),
+      searchCity: planCity,
+      area,
+      tags: qa(".tags .tag", card).map(text).filter(Boolean),
+      description: "",
+      alreadyChat: card.innerText.includes("已申请"),
+      sensors: data,
+    };
+  }
+
   function extractJob(card) {
+    if (IS_51JOB) return job51JobFromCard(card);
     if (IS_ZHAOPIN) return zhaopinJobFromCard(card);
     const link = card.querySelector('a.job-name, a[href*="/job_detail/"]');
     const href = link ? new URL(link.getAttribute("href"), location.href).href : "";
@@ -206,6 +239,26 @@
   }
 
   function findChatButton() {
+    if (IS_51JOB) {
+      if (location.hostname === "jobs.51job.com") {
+        const button = q(".apply-btn-new");
+        if (!button || !visible(button)) return null;
+        const label = text(button);
+        return { el: button, label, already: label.includes("已申请") || button.disabled };
+      }
+      const jobId = String(state.job && state.job.id || "");
+      const card = qa(CARD).find((item) => {
+        try {
+          return String(JSON.parse(q("[sensorsdata]", item).getAttribute("sensorsdata") || "{}").jobId || "") === jobId;
+        } catch (_) {
+          return false;
+        }
+      });
+      const button = card && q(".btn.apply", card);
+      if (!button || !visible(button)) return null;
+      const label = text(button);
+      return { el: button, label, already: label.includes("已申请") || button.disabled };
+    }
     const scope = IS_ZHAOPIN ? document : q(".job-detail-op") || document;
     const candidates = qa(CHAT_BTN, scope).filter(visible);
     for (const el of candidates) {
@@ -886,6 +939,14 @@
   }
 
   function searchUrlFor(item, runId, page = 1) {
+    if (IS_51JOB) {
+      return (
+        `https://we.51job.com/pc/search?keyword=${encodeURIComponent(item.keyword)}` +
+        `&searchType=2&jobArea=${encodeURIComponent(item.city.code)}` +
+        `&metro=${encodeURIComponent(item.city.name)}&sortType=0&pageNum=${Math.max(1, page)}` +
+        `#jobbot_auto=auto_plan&jobbot_run=${encodeURIComponent(runId)}`
+      );
+    }
     if (IS_ZHAOPIN) {
       return (
         `https://sou.zhaopin.com/?jl=${encodeURIComponent(item.city.code)}` +
@@ -983,6 +1044,7 @@
   // END cipherStateBlock
 
   function extractCardJob(card) {
+    if (IS_51JOB) return job51JobFromCard(card);
     if (IS_ZHAOPIN) return zhaopinJobFromCard(card);
     const link = card.querySelector('a.job-name, a[href*="/job_detail/"]');
     const href = link ? new URL(link.getAttribute("href"), location.href).href : "";
@@ -1079,6 +1141,21 @@
   // END stripUiChrome
 
   async function enrichCandidate(job) {
+    if (IS_51JOB) {
+      const response = await chrome.runtime.sendMessage({
+        type: "job51_read_detail",
+        url: job.detailUrl || job.url,
+      });
+      if (!response || !response.ok || !response.description) return job;
+      if (response.title && job.title && !response.title.includes(job.title)) return job;
+      return {
+        ...job,
+        description: response.description,
+        company: response.company || job.company,
+        salary: response.salary || job.salary,
+        area: response.area || job.area,
+      };
+    }
     if (job.description && job.description.length >= 40) return job;
     const linkSelector = IS_ZHAOPIN
       ? "a.joblist-box__iteminfo, a[href*='/jobdetail/']"
@@ -1803,6 +1880,7 @@
       greeting: current.greeting,
       score: current.score,
       status: recordStatus || (ok ? "sent" : "unconfirmed"),
+      send_mode: IS_51JOB ? "apply" : "greeting",
       error: error || "",
       time: new Date().toISOString(),
       // 第二个落点：发送记录本来就在写盘（0.5.25 已读到 5 条 sent），把上限读数搭在这里，
@@ -1812,7 +1890,7 @@
     if (ok) {
       await addSentHistory(current.job);
       // 自动发送成功也要当场进台账（去重看的是台账，不是这枚存储状态）
-      await notifyLedger(current.job, "extension:auto_send", {
+      await notifyLedger(current.job, IS_51JOB ? "extension:auto_apply" : "extension:auto_send", {
         greeting: current.greeting || "",
         run: state.run || "",
       });
@@ -1833,11 +1911,17 @@
     if (delayMs > 0) await sleep(delayMs);
     state.nextSendAt = 0;
     await saveAutoSend(state);
+    const jobParam = IS_51JOB ? `&jobbot_job_id=${encodeURIComponent(next.job.id)}` : "";
     location.href =
-      next.job.url + `#jobbot_auto=auto_send&jobbot_run=${encodeURIComponent(state.run)}`;
+      next.job.url + `#jobbot_auto=auto_send&jobbot_run=${encodeURIComponent(state.run)}${jobParam}`;
   }
 
   function pageJobId() {
+    if (IS_51JOB) {
+      const match = location.pathname.match(/\/[^/]+\/([^/]+)\.html/);
+      if (match) return match[1];
+      return new URLSearchParams(location.hash.replace(/^#/, "")).get("jobbot_job_id") || "";
+    }
     const pattern = IS_ZHAOPIN
       ? /\/jobdetail\/([^/?#]+)\.htm/
       : /\/job_detail\/([^/?#]+)\.html/;
@@ -1880,6 +1964,62 @@
     return { action: "proceed" };
   }
   // END autoSendDuplicateAction
+
+  async function job51ApplySuccess() {
+    const stored = await chrome.storage.local.get(["pendingChat", AUTO_SEND_KEY]);
+    const pending = stored.pendingChat;
+    const sendState = stored[AUTO_SEND_KEY];
+    const jobId = new URLSearchParams(location.search).get("jobid");
+    if (!pending || pending.auto !== "apply" || String(pending.job && pending.job.id) !== jobId) return;
+    if (!sendState || !sendState.active || sendState.currentJobId !== jobId) return;
+    await autoSendAdvance(sendState, true, "", "sent");
+  }
+
+  async function job51Apply(current) {
+    const button = findChatButton();
+    if (!button) return { ok: false, error: "未找到 51job 投递按钮" };
+    if (button.already) return { ok: false, error: "51job 平台显示已申请，不重复投递" };
+    setStatus("51job 自动投递…");
+    await chrome.storage.local.set({
+      pendingChat: {
+        job: current.job,
+        greeting: current.greeting,
+        auto: "apply",
+        autoSend: true,
+        created: Date.now(),
+      },
+    });
+    const deadline = Date.now() + 30000;
+    await sleep(1500);
+    let dialog = null;
+    for (let attempt = 0; attempt < 3 && Date.now() < deadline; attempt += 1) {
+      zhaopinChatActivation(button.el);
+      await sleep(1200);
+      dialog = qa(".attachment_resume_dialog, .apply-component-resume-dialog").find(visible);
+      if (dialog) break;
+      button.el.click();
+      await sleep(800);
+    }
+    if (!dialog) return { ok: false, error: "51job 未出现附件简历选择框" };
+    const wantLocal = String(current.job.searchCity || current.job.area || "").includes("大连");
+    const resume = Array.from(dialog.querySelectorAll(".attachment_item, .resume_pop .resuSel"))
+      .find((el) => el.innerText.includes(wantLocal ? "孙文昆-大连" : "孙文昆-北上广深"));
+    if (!resume) return { ok: false, error: "51job 未找到对应地区的附件简历" };
+    (resume.querySelector(".radio") || resume).click();
+    await sleep(300);
+    const confirm = Array.from(dialog.querySelectorAll("button, a, div, span"))
+      .filter((el) => visible(el) && text(el).trim() === "发送")
+      .pop();
+    if (!confirm) return { ok: false, error: "51job 未找到附件简历发送按钮" };
+    zhaopinChatActivation(confirm);
+    while (Date.now() < deadline) {
+      if (location.pathname.includes("applysuccess.php") || document.body.innerText.includes("投递成功")) {
+        return { ok: true };
+      }
+      await sleep(300);
+    }
+    return { ok: false, error: "51job 投递后 30 秒未确认成功" };
+  }
 
   async function autoSendCurrent(state) {
     await withAutoSendLock(state, async () => {
@@ -1945,6 +2085,11 @@
     if (duplicateAction.action === "skip") {
       setStatus(`已拦下（不发送）：${duplicateAction.reason}`);
       await autoSendAdvance(state, false, duplicateAction.reason, "skipped");
+      return;
+    }
+    if (IS_51JOB) {
+      const applied = await job51Apply(current);
+      await autoSendAdvance(state, applied.ok, applied.error, applied.ok ? "sent" : "failed");
       return;
     }
     const button = findChatButton();
@@ -2233,7 +2378,9 @@
   }
 
   async function runAuto(mode) {
-    if (!location.pathname.includes("/web/geek/job")) return;
+    if (IS_51JOB) {
+      if (!location.pathname.startsWith("/pc/search")) return;
+    } else if (!location.pathname.includes("/web/geek/job")) return;
     const resumeModes = ["resume_chat_dump", "resume_chat"];
     const guardKey = `jobbot_auto_${mode}`;
     const guard = await chrome.storage.local.get(guardKey);
@@ -2346,12 +2493,14 @@
   }
 
   function isSearchPage() {
+    if (IS_51JOB) return location.hostname === "we.51job.com" && location.pathname.startsWith("/pc/search");
     return IS_ZHAOPIN
       ? location.pathname === "/" || location.pathname.startsWith("/jobs/")
       : location.pathname.includes("/web/geek/job");
   }
 
   function isDetailPage() {
+    if (IS_51JOB) return location.hostname === "jobs.51job.com" && /\/[^/]+\/[^/]+\.html/.test(location.pathname);
     return IS_ZHAOPIN ? location.pathname.includes("/jobdetail/") : location.pathname.includes("/job_detail/");
   }
 
@@ -2359,6 +2508,10 @@
     ensurePanel();
     const params = new URLSearchParams(location.hash.replace(/^#/, ""));
     const auto = params.get("jobbot_auto");
+    if (IS_51JOB && location.pathname.includes("applysuccess.php")) {
+      await job51ApplySuccess();
+      return;
+    }
     if (auto === "dump") {
       setStatus("导出页面 HTML…");
       await sleep(2500);
@@ -2371,7 +2524,7 @@
         return;
       }
     }
-    if (auto === "auto_send" && isDetailPage()) {
+    if (auto === "auto_send" && (isDetailPage() || (IS_51JOB && isSearchPage()))) {
       await autoSendInit(new URLSearchParams(location.hash.replace(/^#/, "")));
       return;
     }

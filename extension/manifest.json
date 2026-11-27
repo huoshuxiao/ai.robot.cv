@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "jobbot assistant",
-  "version": "0.5.66",
-  "description": "BOSS and Zhaopin real-browser assistant for jobbot",
+  "version": "0.5.74",
+  "description": "BOSS, Zhaopin and 51job real-browser assistant for jobbot",
   "permissions": [
     "storage",
     "downloads",
@@ -14,6 +14,9 @@
     "https://www.zhaopin.com/*",
     "https://i.zhaopin.com/*",
     "https://sou.zhaopin.com/*",
+    "https://www.51job.com/*",
+    "https://we.51job.com/*",
+    "https://jobs.51job.com/*",
     "http://127.0.0.1:11434/*",
     "http://127.0.0.1:8765/*"
   ],
@@ -28,7 +31,9 @@
         "https://www.zhaopin.com/jobdetail/*",
         "https://www.zhaopin.com/jobs/*",
         "https://i.zhaopin.com/im*",
-        "https://sou.zhaopin.com/*"
+        "https://sou.zhaopin.com/*",
+        "https://we.51job.com/pc/search*",
+        "https://jobs.51job.com/*"
       ],
       "js": [
         "profile.js",

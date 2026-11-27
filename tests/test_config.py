@@ -42,6 +42,10 @@ def test_goal_alignment(cfg, profile):
     assert zhaopin.enabled
     assert {city.name for city in zhaopin.search_cities} <= goal_cities
     assert 0 < zhaopin.limit_per_run <= goal_limit
+    job51 = cfg.platform("51job")
+    assert job51.enabled
+    assert {city.name for city in job51.search_cities} <= goal_cities
+    assert 0 < job51.limit_per_run <= goal_limit
     assert cfg.defaults.dedupe_window_days == 7
     assert profile.name == "孙文昆"
     assert profile.years_experience == 21
@@ -233,7 +237,7 @@ def test_reject_zero_run_limit(mutate_cfg):
 
 def test_reject_unimplemented_platform(mutate_cfg):
     def mutate(data):
-        data["platforms"]["51job"] = {"enabled": True, "city": "大连", "city_code": "1"}
+        data["platforms"]["futurejob"] = {"enabled": True, "city": "大连", "city_code": "1"}
 
     with pytest.raises(ConfigError, match="尚未实现"):
         mutate_cfg(mutate)
@@ -375,7 +379,7 @@ def test_exclude_keywords_in_jd_can_be_narrowed(mutate_cfg):
 
 
 def test_excluded_companies_ship_and_parse(cfg):
-    assert "科悦国际" in cfg.search.exclude_companies
+    assert "科锐国际" in cfg.search.exclude_companies
 
 
 def test_excluded_companies_default_empty_and_strip_values(mutate_cfg):

@@ -81,12 +81,12 @@ def test_excluded_company_is_blocked_before_ai_scoring(cfg, profile):
     from jobbot.bridge import make_ai_score, make_score
 
     payload = payload_for(cfg, "weak-002")
-    payload["job"]["company"] = "上海科悦国际科技有限公司"
+    payload["job"]["company"] = "上海科锐国际科技有限公司"
     result = make_score(cfg, profile, payload)
     assert result["passed"] is False
     assert result["skipped"] is True
     assert result["score"] == 0
-    assert result["reasons"] == ["公司名命中排除词「科悦国际」，主动跳过"]
+    assert result["reasons"] == ["公司名命中排除词「科锐国际」，主动跳过"]
 
     ai = FakeAI((85, ["技能强匹配"], []))
     ranked = make_ai_score(cfg, profile, ai, payload)

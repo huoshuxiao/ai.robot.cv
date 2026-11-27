@@ -187,7 +187,8 @@ def auto_send_url(results: list, run_id: str) -> str | None:
     for r in results:
         j = r.get("job") or {}
         if r.get("passed") and j.get("url"):
-            return f"{j['url']}#jobbot_auto=auto_send&jobbot_run={run_id}"
+            job_param = f"&jobbot_job_id={j['id']}" if j.get("platform") == "51job" else ""
+            return f"{j['url']}#jobbot_auto=auto_send&jobbot_run={run_id}{job_param}"
     return None
 
 
@@ -274,7 +275,8 @@ def run_platform_worker(
         send_state = None
         if send and passed:
             send_url = auto_send_url(passed, run_id)
-            log(f"[外发] {pc.name} --send 已开：自动发送 {len(passed)} 条招呼语")
+            action = "自动投递" if pc.name == "51job" else "自动发送招呼语"
+            log(f"[外发] {pc.name} --send 已开：{action} {len(passed)} 条")
             launch_browser(send_url, profile_dir)
             send_state = wait_run("jobbotAutoSendState", run_id, timeout)
             if (

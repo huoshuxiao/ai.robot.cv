@@ -7,7 +7,7 @@ from typing import Any
 
 import yaml
 
-SUPPORTED_PLATFORMS = {"boss", "zhaopin"}
+SUPPORTED_PLATFORMS = {"boss", "zhaopin", "51job"}
 
 
 class ConfigError(Exception):

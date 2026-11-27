@@ -4,6 +4,19 @@
 > 口径标签：**[平台实跑]** = 在 BOSS 站内真跑；**[本机实跑]** = 只到本机 / 离线夹具 / 本地模型，没有上平台。
 > 搬家记录：README.md 第 9 节「验证状态」的条目原样移到本文件末尾「验证状态（自 README.md 第 9 节搬入）」一节，字句未改（仅一处方向措辞修正，见 2026-11-02 条目）。
 
+## 2026-11-26 51job 平台扩展（自动投递 10/10）
+
+- **平台边界**：现读 51job 官方组件确认 PC 端“去聊聊/立即沟通”只生成微信二维码，没有网页聊天输入框。用户明确选择“改为自动投递”：51job 执行搜索、合规评分、AI 招呼生成、附件简历自动投递；**不自动发送招呼语**。`AGENTS.md` 已同步这条平台差异。
+- **搜索适配**：新增 `config/selectors.51job.yaml` 与 `Job51Adapter`，启用十城、每轮 10、独立 profile。新版搜索入口为 `https://we.51job.com/pc/search`，必须同时传 `jobArea=城市码` 与 `metro=城市名`，分页为 `pageNum`；旧 `search.51job.com/list/...` 地址返回 200 空正文，不能继续使用。
+- **卡片与详情**：51job 卡片没有职位链接，岗位 ID 来自 `sensorsdata.jobId`，详情 URL 按城市拼音构造。扩展直接解析卡片；详情先尝试后台 fetch，但会拿到 WAF 挑战页，最终改为打开真实详情标签页，等待 `.bmsg.job_msg` 最多 15 秒后读取 DOM，再关闭标签页。Chromium 重启后 service worker 仍可能读旧 ScriptCache，本批停机后备份缓存再启动，已现读新处理器。
+- **自动投递链路**：详情页 `.apply-btn-new` 需要 Vue 水合与完整指针序列；点击后弹出 `.attachment_resume_dialog`。大连岗位选“孙文昆-大连”，外地岗位选“孙文昆-北上广深”，再点“发送”。投递前保存 `pendingChat(auto=apply)`，跳到 `applysuccess.php` 后校验 jobid 并自动落账、推进下一条。台账证据为 `extension:auto_apply`，发送记录 `send_mode=apply`。
+- **版本演进**：`0.5.67` 接通 Python/配置/搜索卡片；`0.5.68` 修正自动计划调用 `extractCardJob`；`0.5.69` 改真实详情标签页；`0.5.70` 直接详情页投递；`0.5.71` 补详情入口判定；`0.5.72` 加正文渲染等待；`0.5.73` 补附件简历与成功页续跑；`0.5.74` 加水合等待和三次点击重试。
+- **单条冒烟**：`51job1795688261` 规划 1 条，扩展首次误报未确认；只读排查后用可信点击完成真实投递，成功页显示“投递成功”，补台账且未重发。`51job1795690624` 全自动 `records=1 / sent=1`，台账 `extension:auto_apply`，验收 `red=0`、5 组负对照全红。
+- **正式十条实测**：`51job1795691530` 于 19:12:09 启动、20:36:55 结束，`auto_plan results=10 / passed=10 / source=ai=10`，`handled=51 / skipped=41 / filtered=68`；`auto_send records=10 / sent=10`，公司＋职位无重复。发送时间 20:26:04–20:36:47，相邻间隔 42.2–97.1 秒，均不低于配置的 20 秒。
+- **验收与日报**：十条专用验收 `red=0 / EXIT=0`，七组负对照全部判红；通用审计 F 因计划已压实不参与同 run 判定，I 台账缺口 0。生产台账 428 行，51job 本场 10 行全 `sent`；今日 51job 已投 12（含两条冒烟）、全部平台 72。最终 `pytest` **430 passed in 83.29s**，`ruff`、扩展脚本 `node --check`、`git diff --check` 全通过。
+- **命令差异**：用户给出 `.venv/bin/python start_jobbot.py --send`；因外部智联 run 仍占用 profile，为避免清场干扰，本批实际执行 `.venv/bin/python -u start_jobbot.py --platform 51job --send --no-cleanup`。共用桥经 `/score` 探针确认已加载当前“科锐国际”排除配置，未重启、未干扰外部智联进程。
+- **证据 sha256**：正式日志 `4ee2a5f7…b580`、十条验收 `d7aba8bf…5bb`、通用审计 `883cbe0c…c959`、最终状态 `2714e796…fdef`、单条验收 `4fb8a879…ee9b`、台账 `0e9da9cb…3f35`、51job 日报 `4c7d856c…303`。未提交、未 push。
+
 ## 2026-11-26 每轮十条根因修复 + BOSS/智联双平台 10/10 收官
 
 - **数量根因**：`limit_per_run=10` 已传入扩展，未达十条的直接原因是候选供给与去重：`max_pages=5` 只解析未使用，智联搜索结果混入跨城市岗位，同公司同职位的不同 job ID 可重复占名额。修复为按配置翻页、卡片阶段城市预筛、计划阶段公司＋职位去重；`0.5.63` 同时移除扩展内硬编码回退，缺少 `jobbot_limit/jobbot_max_pages/jobbot_exclude*` 等配置即报错。

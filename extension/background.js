@@ -85,6 +85,55 @@ async function startAiResult(message, sendResponse) {
   }
 }
 
+async function readJob51Detail(url) {
+  const tab = await chrome.tabs.create({ url, active: false });
+  try {
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        chrome.tabs.onUpdated.removeListener(onUpdated);
+        reject(new Error("51job 详情页加载超时"));
+      }, 25000);
+      const onUpdated = (tabId, info) => {
+        if (tabId !== tab.id || info.status !== "complete") return;
+        clearTimeout(timer);
+        chrome.tabs.onUpdated.removeListener(onUpdated);
+        resolve();
+      };
+      chrome.tabs.onUpdated.addListener(onUpdated);
+      chrome.tabs.get(tab.id).then((current) => {
+        if (current.status === "complete") {
+          clearTimeout(timer);
+          chrome.tabs.onUpdated.removeListener(onUpdated);
+          resolve();
+        }
+      });
+    });
+    const [result] = await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      func: async () => {
+        const clean = (selector) => (document.querySelector(selector)?.textContent || "")
+          .replace(/\s+/g, " ").trim();
+        const deadline = Date.now() + 15000;
+        let description = clean(".bmsg.job_msg");
+        while (!description && Date.now() < deadline) {
+          await new Promise((resolve) => setTimeout(resolve, 500));
+          description = clean(".bmsg.job_msg");
+        }
+        return {
+          title: clean("h1"),
+          company: clean(".company-name, .cname"),
+          salary: clean(".jTitle strong"),
+          area: clean(".msg .type_2"),
+          description,
+        };
+      },
+    });
+    return { ok: true, ...result.result };
+  } finally {
+    await chrome.tabs.remove(tab.id).catch(() => {});
+  }
+}
+
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.type === "offscreen_ai_result") {
     chrome.storage.local.set({
@@ -111,6 +160,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     }
     chrome.scripting.executeScript({ target: { tabId }, world: "MAIN", files: ["zhaopin.js"] })
       .then(() => sendResponse({ ok: true }))
+      .catch((error) => sendResponse({ ok: false, error: String(error) }));
+    return true;
+  }
+  if (message.type === "job51_read_detail") {
+    readJob51Detail(message.url)
+      .then(sendResponse)
       .catch((error) => sendResponse({ ok: false, error: String(error) }));
     return true;
   }
