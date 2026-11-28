@@ -1824,7 +1824,12 @@
 
   // BEGIN autoSendTiming
   function autoSendWaitMs(state, now = Date.now()) {
-    return Math.max(0, (Number(state && state.nextSendAt) || 0) - now);
+    const nextAt = Math.max(0, (Number(state && state.nextSendAt) || 0) - now);
+    const records = state && Array.isArray(state.records) ? state.records : [];
+    const lastTime = records.length ? Date.parse(records[records.length - 1].time) : 0;
+    const minMs = Math.max(0, Number(state && state.minIntervalSeconds) || 0) * 1000;
+    const recordFloor = Number.isFinite(lastTime) ? Math.max(0, lastTime + minMs - now) : 0;
+    return Math.max(nextAt, recordFloor);
   }
 
   async function withAutoSendLock(state, operation) {

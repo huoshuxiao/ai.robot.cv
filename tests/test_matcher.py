@@ -550,6 +550,14 @@ def test_non_local_salary_floor_blocks_below_threshold(profile, search):
     assert any("25K" in r for r in result.reasons)
 
 
+def test_non_local_salary_floor_allows_range_containing_threshold(profile, search):
+    s = replace(search, salary_floor_k=12, salary_floor_non_local_k=25, local_city="大连")
+    for salary in ("15-25K", "20-30K", "24-40K"):
+        result = score_job(make_job(salary=salary, location="上海·浦东新区"), profile, s, "上海")
+        assert result.skipped is False
+        assert result.passed(60) is True
+
+
 def test_local_city_exempt_from_non_local_floor(profile, search):
     """同一份 12-14K 岗位，大连（本城）只按基础下限 12K，不被 25K 拦。"""
     s = replace(search, salary_floor_k=12, salary_floor_non_local_k=25, local_city="大连")

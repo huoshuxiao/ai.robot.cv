@@ -219,6 +219,9 @@ __marimo__/
 # Streamlit
 .streamlit/secrets.toml
 
+# Runtime logs are separated from runtime data and never committed.
+logs/
+
 # jobbot runtime data (ledger, plans, reports, browser profile, debug dumps)
 data/
 

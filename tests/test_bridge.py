@@ -156,7 +156,7 @@ def test_search_city_from_payload_beats_platform_default(cfg, profile):
         "id": "bj-1",
         "title": "Java开发工程师",
         "company": "北京某公司",
-        "salary": "15-25K",
+        "salary": "25-30K",
         "area": "北京·朝阳区",
         "tags": ["3-5年"],
         "description": "",

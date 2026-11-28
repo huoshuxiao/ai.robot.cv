@@ -393,13 +393,100 @@ def test_use_extension_storage_selects_current_profile(tmp_path):
     assert start_jobbot.ar.WAL == log
 
 
+def test_open_plan_browser_never_opens_blank_tab(monkeypatch, tmp_path):
+    import start_jobbot
+
+    calls = []
+    monkeypatch.setattr(start_jobbot, "launch_browser", lambda url, profile: calls.append((url, profile)))
+    monkeypatch.setattr(start_jobbot.time, "sleep", lambda _seconds: None)
+    start_jobbot.open_plan_browser("https://example.test/search", tmp_path)
+    assert calls == [("https://example.test/search", tmp_path)]
+
+
+def test_stop_owned_processes_terminates_and_waits(monkeypatch):
+    import start_jobbot
+
+    class FakeProcess:
+        def __init__(self):
+            self.terminated = False
+            self.killed = False
+            self.waited = False
+
+        def poll(self):
+            return None
+
+        def terminate(self):
+            self.terminated = True
+
+        def wait(self, timeout):
+            self.waited = True
+
+    proc = FakeProcess()
+    monkeypatch.setattr(start_jobbot, "_OWNED_PROCESSES", [proc])
+    start_jobbot.stop_owned_processes()
+    assert proc.terminated and proc.waited and not proc.killed
+
+
+def test_stop_owned_processes_kills_after_timeout(monkeypatch):
+    import subprocess
+
+    import start_jobbot
+
+    class FakeProcess:
+        def __init__(self):
+            self.terminated = False
+            self.killed = False
+            self.waits = 0
+
+        def poll(self):
+            return None
+
+        def terminate(self):
+            self.terminated = True
+
+        def wait(self, timeout):
+            self.waits += 1
+            if self.waits == 1:
+                raise subprocess.TimeoutExpired("fake", timeout)
+
+        def kill(self):
+            self.killed = True
+
+    proc = FakeProcess()
+    monkeypatch.setattr(start_jobbot, "_OWNED_PROCESSES", [proc])
+    start_jobbot.stop_owned_processes()
+    assert proc.terminated and proc.killed and proc.waits == 2
+
+
+def test_main_stops_owned_processes_on_return(monkeypatch):
+    import start_jobbot
+
+    class FakeProcess:
+        terminated = False
+
+        def poll(self):
+            return None
+
+        def terminate(self):
+            self.terminated = True
+
+        def wait(self, timeout):
+            return 0
+
+    proc = FakeProcess()
+    monkeypatch.setattr(start_jobbot, "_OWNED_PROCESSES", [proc])
+    monkeypatch.setattr(start_jobbot, "_main", lambda: 5)
+    assert start_jobbot.main() == 5
+    assert proc.terminated
+
+
 def test_start_bridge_passes_custom_config(monkeypatch, tmp_path):
     import start_jobbot
 
     calls = []
     health = iter((False, True))
     monkeypatch.setattr(start_jobbot, "bridge_health", lambda port: next(health))
-    monkeypatch.setattr(start_jobbot, "DATA", tmp_path)
+    monkeypatch.setattr(start_jobbot, "LOGS", tmp_path)
     monkeypatch.setattr(start_jobbot.time, "strftime", lambda fmt: "stamp")
 
     def fake_popen(args, **kwargs):
@@ -414,6 +501,52 @@ def test_start_bridge_passes_custom_config(monkeypatch, tmp_path):
     assert args[5:8] == ["custom-config.yaml", "bridge", "--port"]
     assert args[8] == "8765"
     assert kwargs["cwd"] == str(start_jobbot.ROOT)
+    assert (tmp_path / "bridge-start-stamp.log").exists()
+
+
+def test_start_watchdog_reuses_process_used_by_other_runner(monkeypatch, tmp_path):
+    import start_jobbot
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("不该操作并发看门狗")
+
+    monkeypatch.setattr(start_jobbot, "watchdog_pids", lambda: [111])
+    monkeypatch.setattr(start_jobbot, "other_runner_pids", lambda: [222])
+    monkeypatch.setattr(start_jobbot, "stop_stale_watchdogs", forbidden)
+    monkeypatch.setattr(start_jobbot.subprocess, "Popen", forbidden)
+    assert start_jobbot.start_watchdog() is None
+
+
+def test_start_watchdog_cleans_stale_process_without_other_runner(monkeypatch, tmp_path):
+    import start_jobbot
+
+    calls = []
+    proc = object()
+    monkeypatch.setattr(start_jobbot, "watchdog_pids", lambda: [111])
+    monkeypatch.setattr(start_jobbot, "other_runner_pids", lambda: [])
+    monkeypatch.setattr(start_jobbot, "stop_stale_watchdogs", lambda: calls.append("stop"))
+    monkeypatch.setattr(start_jobbot, "LOGS", tmp_path)
+    monkeypatch.setattr(start_jobbot, "_OWNED_PROCESSES", [])
+    monkeypatch.setattr(start_jobbot.time, "strftime", lambda fmt: "stamp")
+    monkeypatch.setattr(start_jobbot.subprocess, "Popen", lambda *args, **kwargs: proc)
+    assert start_jobbot.start_watchdog() is proc
+    assert calls == ["stop"]
+
+
+def test_start_watchdog_writes_log_under_logs(monkeypatch, tmp_path):
+    import start_jobbot
+
+    proc = object()
+    monkeypatch.setattr(start_jobbot, "watchdog_running", lambda: False)
+    monkeypatch.setattr(start_jobbot, "watchdog_pids", lambda: [])
+    monkeypatch.setattr(start_jobbot, "other_runner_pids", lambda: [])
+    monkeypatch.setattr(start_jobbot, "LOGS", tmp_path)
+    monkeypatch.setattr(start_jobbot, "_OWNED_PROCESSES", [])
+    monkeypatch.setattr(start_jobbot.time, "strftime", lambda fmt: "stamp")
+    monkeypatch.setattr(start_jobbot.subprocess, "Popen", lambda *args, **kwargs: proc)
+    assert start_jobbot.start_watchdog() is proc
+    assert (tmp_path / "store-watch-start-stamp.log").exists()
+    assert start_jobbot._OWNED_PROCESSES == [proc]
 
 
 def test_start_jobbot_report_step_prints_each_file(tmp_cfg, capsys):

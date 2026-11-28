@@ -20,8 +20,10 @@
 from __future__ import annotations
 
 import argparse
+import atexit
 import json
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -45,8 +47,30 @@ from jobbot.cli import _login_cookie_present, build_plan_url  # noqa: E402
 from jobbot.config import ConfigError, load_config  # noqa: E402
 
 PY = str(ROOT / ".venv" / "bin" / "python")
-DATA = ROOT / "data"
+LOGS = ROOT / "logs"
 EXT = ROOT / "extension"
+_OWNED_PROCESSES: list[subprocess.Popen] = []
+
+
+def stop_owned_processes() -> None:
+    while _OWNED_PROCESSES:
+        proc = _OWNED_PROCESSES.pop()
+        try:
+            if proc.poll() is not None:
+                continue
+            proc.terminate()
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            try:
+                proc.kill()
+                proc.wait(timeout=5)
+            except (AttributeError, OSError):
+                continue
+        except (AttributeError, OSError):
+            continue
+
+
+atexit.register(stop_owned_processes)
 
 
 def log(msg: str) -> None:
@@ -61,22 +85,24 @@ def bridge_health(port: int) -> bool:
         return False
 
 
-def start_bridge(port: int, config_path: str = "config/config.yaml") -> None:
+def start_bridge(port: int, config_path: str = "config/config.yaml") -> subprocess.Popen | None:
     if bridge_health(port):
         log(f"桥已在 127.0.0.1:{port} 跑着，复用")
-        return
-    DATA.mkdir(exist_ok=True)
-    logfile = DATA / f"bridge-start-{time.strftime('%Y%m%d-%H%M%S')}.log"
-    log(f"起桥 → {logfile.name}")
+        return None
+    LOGS.mkdir(exist_ok=True)
+    logfile = LOGS / f"bridge-start-{time.strftime('%Y%m%d-%H%M%S')}.log"
+    log(f"起桥 → logs/{logfile.name}")
     with open(logfile, "ab") as fh:
-        subprocess.Popen([PY, "-u", "-m", "jobbot", "--config", config_path,
-                          "bridge", "--port", str(port)],
-                         stdout=fh, stderr=fh, cwd=str(ROOT), start_new_session=True)
+        proc = subprocess.Popen([PY, "-u", "-m", "jobbot", "--config", config_path,
+                                 "bridge", "--port", str(port)],
+                                stdout=fh, stderr=fh, cwd=str(ROOT), start_new_session=True)
+    _OWNED_PROCESSES.append(proc)
     for _ in range(30):
         if bridge_health(port):
             log("桥健康检查通过")
-            return
+            return proc
         time.sleep(1)
+    stop_owned_processes()
     raise SystemExit(f"[拒绝] 桥 30 秒内没起来，看 {logfile}")
 
 
@@ -91,34 +117,88 @@ def use_extension_storage(profile_dir: Path) -> None:
         log(f"扩展存储 → {logs[0]}")
 
 
-def watchdog_running() -> bool:
+def _process_cmdline(pid: int) -> str:
+    try:
+        return Path(f"/proc/{pid}/cmdline").read_bytes().decode("utf-8", "ignore").replace("\0", " ")
+    except OSError:
+        return ""
+
+
+def watchdog_pids() -> list[int]:
+    found = []
     for entry in Path("/proc").iterdir():
         if not entry.name.isdigit():
             continue
+        if "store_watch.py" in _process_cmdline(int(entry.name)):
+            found.append(int(entry.name))
+    return sorted(found)
+
+
+def watchdog_running() -> bool:
+    return bool(watchdog_pids())
+
+
+def other_runner_pids() -> list[int]:
+    ancestors = set()
+    pid = os.getpid()
+    while pid > 1 and pid not in ancestors:
+        ancestors.add(pid)
         try:
-            cmd = entry.joinpath("cmdline").read_bytes().decode("utf-8", "ignore")
+            status = Path(f"/proc/{pid}/status").read_text()
+            pid = int(next(line.split()[1] for line in status.splitlines() if line.startswith("PPid:")))
+        except (OSError, StopIteration, ValueError):
+            break
+    found = []
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit():
+            continue
+        pid = int(entry.name)
+        if pid in ancestors:
+            continue
+        cmd = _process_cmdline(pid)
+        if "start_jobbot.py" in cmd and "python" in cmd:
+            found.append(pid)
+    return sorted(found)
+
+
+def stop_stale_watchdogs() -> None:
+    for pid in watchdog_pids():
+        try:
+            os.kill(pid, 15)
         except OSError:
             continue
-        if "store_watch.py" in cmd:
-            return True
-    return False
+    for _ in range(20):
+        if not watchdog_pids():
+            return
+        time.sleep(0.25)
+    for pid in watchdog_pids():
+        try:
+            os.kill(pid, 9)
+        except OSError:
+            pass
 
 
-def start_watchdog() -> None:
-    if watchdog_running():
-        log("看门狗已在跑，复用")
-        return
+def start_watchdog() -> subprocess.Popen | None:
+    if watchdog_pids():
+        if other_runner_pids():
+            log("看门狗已在跑，其他 runner 正在使用，复用")
+            return None
+        log("发现旧看门狗且无其他 runner，先清理再起本场看门狗")
+        stop_stale_watchdogs()
     script = ROOT / "data" / "verify-20261104" / "store_watch.py"
     if not script.exists():
         log("看门狗脚本不在，跳过（不影响跑场，只影响证据快照）")
-        return
-    logfile = DATA / f"store-watch-start-{time.strftime('%Y%m%d-%H%M%S')}.log"
-    log(f"起看门狗 → {logfile.name}")
+        return None
+    LOGS.mkdir(exist_ok=True)
+    logfile = LOGS / f"store-watch-start-{time.strftime('%Y%m%d-%H%M%S')}.log"
+    log(f"起看门狗 → logs/{logfile.name}")
     with open(logfile, "ab") as fh:
-        subprocess.Popen([PY, "-u", str(script), "--interval", "2", "--keep", "240",
-                          "--keep-minutes", "180", "--max-mb", "8192",
-                          "--max-minutes", "1440"], stdout=fh, stderr=fh,
-                         cwd=str(ROOT), start_new_session=True)
+        proc = subprocess.Popen([PY, "-u", str(script), "--interval", "2", "--keep", "240",
+                                 "--keep-minutes", "180", "--max-mb", "8192",
+                                 "--max-minutes", "1440"], stdout=fh, stderr=fh,
+                                cwd=str(ROOT), start_new_session=True)
+    _OWNED_PROCESSES.append(proc)
+    return proc
 
 
 def no_new_privs() -> bool:
@@ -222,9 +302,8 @@ def close_profile_browser(profile_dir: Path) -> None:
 
 
 def open_plan_browser(url: str, profile_dir: Path) -> None:
-    launch_browser("about:blank", profile_dir)
-    time.sleep(3)
     launch_browser(url, profile_dir)
+    time.sleep(3)
 
 
 def run_platform_worker(
@@ -284,8 +363,6 @@ def run_platform_worker(
                 and send_state.get("error") == "Could not establish connection. Receiving end does not exist."
             ):
                 close_profile_browser(profile_dir)
-                launch_browser("about:blank", profile_dir)
-                time.sleep(3)
                 launch_browser(send_url, profile_dir)
                 send_state = wait_run(
                     "jobbotAutoSendState", run_id, timeout,
@@ -401,7 +478,7 @@ def 时长字样(秒: float) -> str:
     return f"{秒 // 3600} 小时 {(秒 % 3600) // 60} 分钟 {秒 % 60} 秒"
 
 
-def main() -> int:
+def _main() -> int:
     """外壳只干一件事：给每场记下开始时刻、结束时刻、运行时长（11-18 用户点名要的三样）。
 
     为什么放在外壳：`_跑` 有 5 条提前 return 的路（登录态缺失、profile 被占、收官失败、发送腿超时…），
@@ -501,5 +578,18 @@ def _跑(起场时刻) -> int:
     return 0 if all(code == 0 for code in audit_codes) else 5
 
 
+def main() -> int:
+    try:
+        return _main()
+    finally:
+        stop_owned_processes()
+
+
+def _exit_on_signal(signum, _frame) -> None:
+    raise SystemExit(128 + signum)
+
+
 if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, _exit_on_signal)
+    signal.signal(signal.SIGINT, _exit_on_signal)
     raise SystemExit(main())

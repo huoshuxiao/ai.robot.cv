@@ -172,7 +172,7 @@ def test_zhaopin_extension_matches_search_root(tmp_cfg):
     root = Path(__file__).resolve().parents[1]
     manifest = json.loads((root / "extension" / "manifest.json").read_text(encoding="utf-8"))
     content = (root / "extension" / "content.js").read_text(encoding="utf-8")
-    assert manifest["version"] == "0.5.74"
+    assert manifest["version"] == "0.5.75"
     assert "offscreen" in manifest["permissions"]
     assert "https://i.zhaopin.com/*" in manifest["host_permissions"]
     assert "https://i.zhaopin.com/im*" in manifest["content_scripts"][0]["matches"]
@@ -453,6 +453,9 @@ def test_auto_send_timing_guard(root):
       {body}
       if (autoSendWaitMs({{nextSendAt: 1000}}, 0) !== 1000) throw new Error('未来闸值算错');
       if (autoSendWaitMs({{nextSendAt: 1000}}, 1200) !== 0) throw new Error('过期闸值未放行');
+      const timed = {{nextSendAt: 0, minIntervalSeconds: 20, records: [{{time: new Date(1000).toISOString()}}]}};
+      if (autoSendWaitMs(timed, 10000) !== 11000) throw new Error('最后记录时间未兜住最小间隔');
+      if (autoSendWaitMs(timed, 21000) !== 0) throw new Error('达到最小间隔后未放行');
       const operation = async () => {{
         active += 1;
         maxActive = Math.max(maxActive, active);
@@ -464,7 +467,7 @@ def test_auto_send_timing_guard(root):
         withAutoSendLock({{run: 'r1'}}, operation),
       ]);
       if (maxActive !== 1) throw new Error('并发标签页绕过单飞锁');
-      console.log('AUTO_SEND_TIMING_CASES=3 RED=0');
+      console.log('AUTO_SEND_TIMING_CASES=5 RED=0');
     """
     result = subprocess.run([node, "-e", script], text=True, capture_output=True)
     assert result.returncode == 0, result.stderr

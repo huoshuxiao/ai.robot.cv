@@ -4,6 +4,34 @@
 > 口径标签：**[平台实跑]** = 在 BOSS 站内真跑；**[本机实跑]** = 只到本机 / 离线夹具 / 本地模型，没有上平台。
 > 搬家记录：README.md 第 9 节「验证状态」的条目原样移到本文件末尾「验证状态（自 README.md 第 9 节搬入）」一节，字句未改（仅一处方向措辞修正，见 2026-11-02 条目）。
 
+## 2026-11-27 空白标签页、后台监控生命周期与日志目录修复
+
+- **空白标签页根因**：计划浏览器启动与发送重连路径都先打开 `about:blank`，再打开目标 URL，真实 Chromium CDP 负对照因此数到 2 页，其中 1 页是空白页。两处现改为只启动目标 URL；真实 Chromium 正对照数到 1 页，没有 `about:blank`。
+- **退出后日志仍增长根因**：桥与 `store_watch.py` 是独立后台进程，父 run 退出后无人回收。新增本场进程所有权登记，正常返回、异常和 SIGTERM/SIGINT 均经 `finally`/`atexit` 清理；先 TERM 并等待，超时才 KILL。真实子进程正对照在父进程退出前后日志均为 28 字节；未登记负对照由 28 字节增长到 118 字节。
+- **并发与残留看门狗**：发现已有看门狗时，若另有 runner 使用则只复用、不终止；无其他 runner 才清理残留看门狗。runner 识别排除当前进程及其祖先，避免清理命令自身被误判。未重启或终止用户正在运行的旧 run。
+- **日志搬家与过期清理**：桥和看门狗启动日志改落 `logs/`，`logs/` 加入 `.gitignore`。按 7 日保留期迁移 `data/` 顶层及 `data/debug/` 日志/PID 文件共 143 个，删除过期日志 84 个，保留近期日志 43 个，改名碰撞 0；浏览器 profile 的 LevelDB `.log` 未动。回执为 `logs/cleanup-20261127.json`，搬家后 `data/` 顶层与 `data/debug/` 剩余 `.log` 均为 0。活动桥与看门狗的 fd 1 已现读指向 `logs/bridge-start-20261127-120339.log` 和 `logs/store-watch-start-20261127-120341.log`。
+- **回归**：`tests/test_reporter.py` 31 项通过；最终全量 `pytest` EXIT=0，`--collect-only` 现读 19 个测试文件、437 项。`ruff check src tests start_jobbot.py`、`git diff --check` 均通过。未提交、未 push。
+- **旧 run 退出验收**：用户于 15:27 启动的旧 run `164074` 使用修复前加载的代码。父进程退出时 worker `164077` 仍在，自动清理器据 `runners_remaining=[164077]` 保留看门狗 `121605`，未误杀；待 worker 也退出、`other_runner_pids()` 现读为空后清理残留看门狗。最终回执 `logs/post-run-watchdog-cleanup-20261127-final.json` 现读 `watchdogs_before=[121605] / watchdogs_after=[]`，日志清理前后及停止后 3 秒均为 2482704 字节。本条为未提交履历中的过期“未查”句，已就地更正。
+
+## 2026-11-27 发送最小间隔兜底修复（0.5.75）
+
+- **实跑缺陷**：最终场 BOSS 前三条记录时间为 18:55:10.638、18:55:28.336、18:57:35.334，首间隔 17.698 秒，低于配置下限 20 秒；第二间隔 126.998 秒。扩展发送状态现读 `minIntervalSeconds=20 / maxIntervalSeconds=45 / extVersion=0.5.74`，排除配置未加载。
+- **根因与修复**：`autoSendWaitMs` 只信 `nextSendAt`，该值被提前归零时无法兜底。现同时计算“最后一条记录时间 + minIntervalSeconds”，等待两者较大值；记录时间不可解析时只退回 `nextSendAt`，不凭空放行。扩展升 `0.5.75`，Node 正负例覆盖未来闸值、过期闸值、记录时间兜底和达到间隔后放行。
+- **验证边界**：定向测试与 `node --check` 通过；当前浏览器仍加载 0.5.74，本场已有 3 条 BOSS 发送记录，不中途换版。待本场收官后停机清 ScriptCache，用 0.5.75 按原命令重跑并核对所有相邻间隔。
+
+## 2026-11-27 薪资口径更正：区间含 25K 必须放行
+
+- 用户明确“25 在区间中，必须放行，修”：因此 `15-25K`、`20-30K`、`24-40K` 都含 25K，必须放行；只有薪资上限低于 25K 才拦。前一条“按区间下限硬拦”的实现与测试已撤回，恢复原 `job_high >= salary_floor_non_local_k` 口径。
+- 撤回前发现错误的 run `1795771724` 台账为 0，未发送；已停止该场 runner/worker。修后需重启桥并按原命令重跑。
+
+## 2026-11-27 外地薪资 25K 硬闸改按区间下限判定
+
+- **实跑发现**：首场 `boss1795770371 / zhaopin1795770371 / 51job1795770371` 搜索阶段预审发现，BOSS 上海岗位「后端JAVA开发」薪资 `15-25K` 被本地复算为 `passed=True`。根因是 `salary_floor_non_local_k=25` 沿用本城“薪资上限贴边”口径，只检查 `job_high >= 25`，与 AGENTS.md「大连以外地区薪资 25K 起」不符。
+- **修复**：非本城改为按薪资区间下限硬拦：`job_low < salary_floor_non_local_k` 即 `skipped=True / passed=False`；本城仍按原 `salary_floor_k` 上限贴边口径，25K以上及 25-30K 外地岗位放行。`config/config.yaml` 注释同步明确两种口径。
+- **止损与重跑**：发现时该场台账 0 行、尚未进入发送；仅终止本场 runner/worker，未发简历或招呼语。旧浏览器与旧桥已关闭，17:28:42 按原命令 `.venv/bin/python start_jobbot.py --send` 重跑，新 run 为 `boss1795771724 / zhaopin1795771724 / 51job1795771724`，新桥日志 `logs/bridge-start-20261127-172842.log`。
+- **正负对照**：生产桥 `/score` 现读：上海 `15-25K` 与 `20-30K` 均 `skipped=True / passed=False`，理由为“薪资下限…低于外地要求 25K”；`25-30K` 为 `skipped=False / passed=True / score=85`。新增反例单测覆盖 15-25K、20-30K、24-40K；原城市加分夹具由 15-25K 改为 25-30K，避免提前命中薪资闸。
+- **回归**：修复后全量 `pytest` EXIT=0，`--collect-only` 现读 19 个文件、438 项；`ruff check src/jobbot/matcher.py tests/test_matcher.py` 与 `git diff --check` 通过。十条验收尺另补“外地薪资下限漏拦”负对照；合成正例 `failures=[]`，篡改上海 15-25K 后唯一红格为“现配置硬闸复算跳过”。重跑收官、发送、台账与自动验收读数待本场结束后追加。
+
 ## 2026-11-26 51job 平台扩展（自动投递 10/10）
 
 - **平台边界**：现读 51job 官方组件确认 PC 端“去聊聊/立即沟通”只生成微信二维码，没有网页聊天输入框。用户明确选择“改为自动投递”：51job 执行搜索、合规评分、AI 招呼生成、附件简历自动投递；**不自动发送招呼语**。`AGENTS.md` 已同步这条平台差异。

@@ -135,7 +135,7 @@ def test_51job_extension_registered(root):
     manifest = json.loads((root / "extension" / "manifest.json").read_text(encoding="utf-8"))
     content = (root / "extension" / "content.js").read_text(encoding="utf-8")
     background = (root / "extension" / "background.js").read_text(encoding="utf-8")
-    assert manifest["version"] == "0.5.74"
+    assert manifest["version"] == "0.5.75"
     assert "https://we.51job.com/*" in manifest["host_permissions"]
     assert "https://jobs.51job.com/*" in manifest["host_permissions"]
     assert "https://we.51job.com/pc/search*" in manifest["content_scripts"][0]["matches"]
