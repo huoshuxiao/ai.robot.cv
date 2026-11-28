@@ -85,7 +85,14 @@ async function startAiResult(message, sendResponse) {
   }
 }
 
-async function readJob51Detail(url) {
+function job51DetailDelayMs(minNavigationSeconds = 2, maxNavigationSeconds = 5, random = Math.random) {
+  const min = Math.max(0, Number(minNavigationSeconds) || 0);
+  const max = Math.max(min, Number(maxNavigationSeconds) || min);
+  return Math.round((min + random() * (max - min)) * 1000);
+}
+
+async function readJob51Detail(url, minNavigationSeconds = 2, maxNavigationSeconds = 5) {
+  await new Promise((resolve) => setTimeout(resolve, job51DetailDelayMs(minNavigationSeconds, maxNavigationSeconds)));
   const tab = await chrome.tabs.create({ url, active: false });
   try {
     await new Promise((resolve, reject) => {
@@ -164,7 +171,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
   if (message.type === "job51_read_detail") {
-    readJob51Detail(message.url)
+    readJob51Detail(message.url, message.minNavigationSeconds, message.maxNavigationSeconds)
       .then(sendResponse)
       .catch((error) => sendResponse({ ok: false, error: String(error) }));
     return true;

@@ -131,11 +131,35 @@ def test_51job_auto_send_url_binds_job_id():
     assert url.endswith("#jobbot_auto=auto_send&jobbot_run=51job-run&jobbot_job_id=174339424")
 
 
+def test_51job_detail_delay_is_configured_random_interval(root):
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if node is None:
+        import pytest
+        pytest.skip("node 不可用")
+    background = (root / "extension" / "background.js").read_text(encoding="utf-8")
+    body = background.split("function job51DetailDelayMs", 1)[1].split(
+        "async function readJob51Detail", 1
+    )[0]
+    script = f"""
+      function job51DetailDelayMs{body}
+      if (job51DetailDelayMs(2, 5, () => 0) !== 2000) throw new Error('下限错');
+      if (job51DetailDelayMs(2, 5, () => 1) !== 5000) throw new Error('上限错');
+      if (job51DetailDelayMs(0, 0, () => 0.5) !== 0) throw new Error('零 interval 错');
+      console.log('JOB51_DETAIL_DELAY_CASES=3 RED=0');
+    """
+    result = subprocess.run([node, "-e", script], text=True, capture_output=True)
+    assert result.returncode == 0, result.stderr
+    assert "RED=0" in result.stdout
+
+
 def test_51job_extension_registered(root):
     manifest = json.loads((root / "extension" / "manifest.json").read_text(encoding="utf-8"))
     content = (root / "extension" / "content.js").read_text(encoding="utf-8")
     background = (root / "extension" / "background.js").read_text(encoding="utf-8")
-    assert manifest["version"] == "0.5.75"
+    assert manifest["version"] == "0.5.77"
     assert "https://we.51job.com/*" in manifest["host_permissions"]
     assert "https://jobs.51job.com/*" in manifest["host_permissions"]
     assert "https://we.51job.com/pc/search*" in manifest["content_scripts"][0]["matches"]

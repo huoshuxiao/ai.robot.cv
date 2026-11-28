@@ -1140,11 +1140,13 @@
   }
   // END stripUiChrome
 
-  async function enrichCandidate(job) {
+  async function enrichCandidate(job, state) {
     if (IS_51JOB) {
       const response = await chrome.runtime.sendMessage({
         type: "job51_read_detail",
         url: job.detailUrl || job.url,
+        minNavigationSeconds: state && state.minNavigationSeconds,
+        maxNavigationSeconds: state && state.maxNavigationSeconds,
       });
       if (!response || !response.ok || !response.description) return job;
       if (response.title && job.title && !response.title.includes(job.title)) return job;
@@ -1351,7 +1353,7 @@
       traceStep(state, "next-page", `${state.page}/${state.maxPages}`);
       await saveAuto(state);
       setStatus(`下一页：${state.queue[state.queueIndex].city.name} / ${state.queue[state.queueIndex].keyword}（${state.page}/${state.maxPages}）`);
-      await sleep(800);
+      await sleep(autoNavigationDelayMs(state));
       location.href = searchUrlFor(state.queue[state.queueIndex], state.run, state.page);
       return;
     }
@@ -1361,7 +1363,7 @@
     await saveAuto(state);
     const item = state.queue[state.queueIndex];
     setStatus(`下一搜索：${item.city.name} / ${item.keyword}`);
-    await sleep(800);
+    await sleep(autoNavigationDelayMs(state));
     location.href = searchUrlFor(item, state.run, state.page);
   }
 
@@ -1380,6 +1382,7 @@
     const deadline = Date.now() + timeout;
     let lastTick = 0;
     while (Date.now() < deadline) {
+      if (await stopForPlatformGuard(state, saveAuto)) return null;
       const el = qa(CARD).find(visible);
       if (el) {
         if (IS_ZHAOPIN) {
@@ -1456,14 +1459,18 @@
         const dedupeDays = Number(required("jobbot_dedupe_days"));
         const minIntervalSeconds = Number(required("jobbot_min_interval_seconds"));
         const maxIntervalSeconds = Number(required("jobbot_max_interval_seconds"));
+        const minNavigationSeconds = Number(required("jobbot_min_navigation_interval_seconds"));
+        const maxNavigationSeconds = Number(required("jobbot_max_navigation_interval_seconds"));
         const titleKeywords = parseList(required("jobbot_title_keywords"));
         if (!Number.isInteger(limit) || limit < 1 || !Number.isInteger(maxPages) || maxPages < 1) {
           throw new Error("jobbot_limit / jobbot_max_pages 必须是正整数");
         }
         if (!Number.isFinite(dedupeDays) || dedupeDays < 0 ||
             !Number.isFinite(minIntervalSeconds) || !Number.isFinite(maxIntervalSeconds) ||
-            minIntervalSeconds < 0 || maxIntervalSeconds < minIntervalSeconds) {
-          throw new Error("去重天数或发送间隔配置无效");
+            !Number.isFinite(minNavigationSeconds) || !Number.isFinite(maxNavigationSeconds) ||
+            minIntervalSeconds < 0 || maxIntervalSeconds < minIntervalSeconds ||
+            minNavigationSeconds < 0 || maxNavigationSeconds < minNavigationSeconds) {
+          throw new Error("去重天数或发送/导航间隔配置无效");
         }
         if (!titleKeywords.length) throw new Error("jobbot_title_keywords 不能为空");
         state = {
@@ -1488,6 +1495,8 @@
           dedupeDays,
           minIntervalSeconds,
           maxIntervalSeconds,
+          minNavigationSeconds,
+          maxNavigationSeconds,
           duplicates: [],
           filtered: [],
           titleKeywords,
@@ -1524,7 +1533,9 @@
       state.duplicates = state.duplicates || [];
       ensurePanel();
       setStatus(`自动搜索 ${state.queueIndex + 1}/${state.queue.length} · 页 ${state.page}/${state.maxPages}`);
+      if (await stopForPlatformGuard(state, saveAuto)) return;
       const card = await waitForCardsTraced(state, 60000);
+      if (state.active === false || state.requires_action) return;
       if (card && !cipherMap) await waitForCipherMap(8000);
       const queueItem = state.queue && state.queue[state.queueIndex];
       planCity = (queueItem && queueItem.city && queueItem.city.name) || "";
@@ -1640,7 +1651,7 @@
           await saveAuto(state);
           break;
         }
-        candidate = await enrichCandidate(candidate);
+        candidate = await enrichCandidate(candidate, state);
         state.job = candidate;
         setJob(candidate);
         log(`候选：${candidate.title} / ${candidate.company}${state.pending ? "（续跑）" : ""}`);
@@ -1822,6 +1833,44 @@
     setStatus(`自动发送完成：${sent}/${state.jobs.length}，已导出结果`);
   }
 
+  // BEGIN platformGuard
+  function platformGuardReason(url, text, hasGuardSelector) {
+    if (/\/(passport|verify|captcha|challenge|security)(\/|\.|\?|#|$)/i.test(url)) {
+      return "平台验证/风控页面";
+    }
+    if (hasGuardSelector) return "页面出现验证/风控组件";
+    const head = String(text || "").slice(0, 1200);
+    for (const marker of ["请完成验证", "安全验证", "滑块验证", "人机验证", "访问受限", "异常访问", "操作过于频繁"]) {
+      if (head.includes(marker)) return `页面提示「${marker}」`;
+    }
+    return "";
+  }
+
+  function pageGuardReason() {
+    const selectors = [
+      "[class*='captcha' i]", "[id*='captcha' i]", ".geetest_panel",
+      ".verify-modal", ".risk-modal", "[class*='verify-dialog' i]",
+    ];
+    return platformGuardReason(
+      location.href,
+      (document.body && document.body.innerText) || "",
+      selectors.some((selector) => q(selector)),
+    );
+  }
+
+  async function stopForPlatformGuard(state, saveState) {
+    const reason = pageGuardReason();
+    if (!reason) return false;
+    state.active = false;
+    state.requires_action = true;
+    state.error = `触发平台验证/风控：${reason}；已停止，请人工处理后再运行`;
+    await saveState(state);
+    setStatus(state.error);
+    console.error("[jobbot] platform guard", state.error);
+    return true;
+  }
+  // END platformGuard
+
   // BEGIN autoSendTiming
   function autoSendWaitMs(state, now = Date.now()) {
     const nextAt = Math.max(0, (Number(state && state.nextSendAt) || 0) - now);
@@ -1864,11 +1913,19 @@
     await autoSendAdvance(st, false, "等待聊天页超时（90 秒未确认发送）", "failed");
   }
 
+  // BEGIN autoNavigationDelayMs
+  function autoNavigationDelayMs(state, random = Math.random) {
+    const min = Math.max(0, Number(state && state.minNavigationSeconds) || 0);
+    const max = Math.max(min, Number(state && state.maxNavigationSeconds) || min);
+    return Math.round((min + random() * (max - min)) * 1000);
+  }
+  // END autoNavigationDelayMs
+
   // BEGIN autoSendDelayMs —— 纯函数，data/verify-20261104/send-dedupe-teeth.mjs 按标记切回原文
   function autoSendDelayMs(state, random = Math.random) {
     const min = Math.max(0, Number(state.minIntervalSeconds) || 0);
     const max = Math.max(min, Number(state.maxIntervalSeconds) || min);
-    return Math.round((min + random * (max - min)) * 1000);
+    return Math.round((min + random() * (max - min)) * 1000);
   }
   // END autoSendDelayMs
 
@@ -2039,6 +2096,7 @@
       await finishAutoSend(state);
       return;
     }
+    if (await stopForPlatformGuard(state, saveAutoSend)) return;
     const entry = autoSendEntryAction(
       pageJobId(),
       current.job.id,
@@ -2488,6 +2546,7 @@
     const pending = stored.pendingChat;
     const sendState = stored[AUTO_SEND_KEY];
     if (!pending || !pending.autoSend || !sendState || !sendState.active) return;
+    if (await stopForPlatformGuard(sendState, saveAutoSend)) return;
     const ok = await sendHere(pending.greeting);
     await autoSendAdvance(
       sendState,

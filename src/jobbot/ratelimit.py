@@ -19,7 +19,10 @@ class RateLimiter:
         self._rng = rng or random.Random()
         self.count = 0
 
-    def before_send(self) -> None:
+    def before_action(self) -> None:
         if self.count > 0:
             self._sleeper(self._rng.uniform(self.min_seconds, self.max_seconds))
         self.count += 1
+
+    def before_send(self) -> None:
+        self.before_action()

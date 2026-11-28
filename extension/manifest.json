@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "jobbot assistant",
-  "version": "0.5.75",
+  "version": "0.5.77",
   "description": "BOSS, Zhaopin and 51job real-browser assistant for jobbot",
   "permissions": [
     "storage",

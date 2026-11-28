@@ -14,6 +14,7 @@ from bs4 import BeautifulSoup
 from ..browser import find_system_chromium
 from ..config import CityConfig
 from ..models import Job
+from ..ratelimit import RateLimiter
 from .base import (
     AdapterError,
     BaseAdapter,
@@ -174,6 +175,10 @@ class BossAdapter(BaseAdapter):
         self.selectors = load_selectors(self.platform.selectors)
         self._headless = self.defaults.headless if headless is None else headless
         self._debug_dir = debug_dir or Path("data/debug")
+        self._navigation_limiter = RateLimiter(
+            self.defaults.min_navigation_interval_seconds,
+            self.defaults.max_navigation_interval_seconds,
+        )
         self._pw = None
         self._ctx = None
         self._page = None
@@ -265,6 +270,7 @@ class BossAdapter(BaseAdapter):
     def _goto(self, url: str) -> None:
         if self._page is None:
             raise AdapterError("浏览器尚未启动")
+        self._navigation_limiter.before_action()
         self._page.goto(url, wait_until="domcontentloaded")
         self._page.wait_for_timeout(800)
         self._guard()

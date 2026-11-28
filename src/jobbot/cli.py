@@ -507,6 +507,8 @@ def build_plan_url(
         "jobbot_title_keywords": ",".join(cfg.search.title_keywords),
         "jobbot_min_interval_seconds": str(cfg.defaults.min_interval_seconds),
         "jobbot_max_interval_seconds": str(cfg.defaults.max_interval_seconds),
+        "jobbot_min_navigation_interval_seconds": str(cfg.defaults.min_navigation_interval_seconds),
+        "jobbot_max_navigation_interval_seconds": str(cfg.defaults.max_navigation_interval_seconds),
         "jobbot_bridge_port": str(bridge_port),
     }
     base = template.format(
@@ -549,6 +551,10 @@ def cmd_plan_url(args, cfg: Config, profile: Profile) -> int:
               file=sys.stderr)
         print(f"  jobbot_max_interval_seconds ← defaults.max_interval_seconds = {cfg.defaults.max_interval_seconds}",
               file=sys.stderr)
+        print(f"  jobbot_min_navigation_interval_seconds ← defaults.min_navigation_interval_seconds = "
+              f"{cfg.defaults.min_navigation_interval_seconds}", file=sys.stderr)
+        print(f"  jobbot_max_navigation_interval_seconds ← defaults.max_navigation_interval_seconds = "
+              f"{cfg.defaults.max_navigation_interval_seconds}", file=sys.stderr)
         print(f"  jobbot_bridge_port     ← --port = {args.port}", file=sys.stderr)
         print(f"  jobbot_run             ← --run 或 {platform_name}<时间戳>（同 id 会续跑旧计划，换一批就换 id）",
               file=sys.stderr)

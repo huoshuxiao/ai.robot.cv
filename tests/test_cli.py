@@ -215,6 +215,12 @@ def test_plan_url_carries_every_config_value(tmp_cfg, capsys):
     assert params["jobbot_dedupe_days"] == str(tmp_cfg.defaults.dedupe_window_days)
     assert params["jobbot_min_interval_seconds"] == str(tmp_cfg.defaults.min_interval_seconds)
     assert params["jobbot_max_interval_seconds"] == str(tmp_cfg.defaults.max_interval_seconds)
+    assert params["jobbot_min_navigation_interval_seconds"] == str(
+        tmp_cfg.defaults.min_navigation_interval_seconds
+    )
+    assert params["jobbot_max_navigation_interval_seconds"] == str(
+        tmp_cfg.defaults.max_navigation_interval_seconds
+    )
     assert params["jobbot_bridge_port"] == "8765"
 
 
@@ -255,6 +261,8 @@ def test_plan_url_explain_names_the_config_source(tmp_cfg, capsys):
         "defaults.dedupe_window_days",
         "defaults.min_interval_seconds",
         "defaults.max_interval_seconds",
+        "defaults.min_navigation_interval_seconds",
+        "defaults.max_navigation_interval_seconds",
         "--port",
     ):
         assert token in err

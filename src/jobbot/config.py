@@ -31,6 +31,8 @@ class DefaultsConfig:
     min_score: int = 60
     min_interval_seconds: float = 20.0
     max_interval_seconds: float = 45.0
+    min_navigation_interval_seconds: float = 2.0
+    max_navigation_interval_seconds: float = 5.0
     headless: bool = False
     page_timeout_seconds: float = 30.0
     dedupe_window_days: int = 7
@@ -579,12 +581,24 @@ def load_config(path: str | Path = "config/config.yaml") -> Config:
     max_interval = _float(defaults_raw, "max_interval_seconds", "config.defaults", 45.0, minimum=0)
     if min_interval > max_interval:
         raise ConfigError("config.defaults.min_interval_seconds 不能大于 max_interval_seconds")
+    min_navigation = _float(
+        defaults_raw, "min_navigation_interval_seconds", "config.defaults", 2.0, minimum=0
+    )
+    max_navigation = _float(
+        defaults_raw, "max_navigation_interval_seconds", "config.defaults", 5.0, minimum=0
+    )
+    if min_navigation > max_navigation:
+        raise ConfigError(
+            "config.defaults.min_navigation_interval_seconds 不能大于 max_navigation_interval_seconds"
+        )
     defaults = DefaultsConfig(
         limit_per_run=_int(defaults_raw, "limit_per_run", "config.defaults", 5, minimum=1),
         limit_per_day=_int(defaults_raw, "limit_per_day", "config.defaults", 5, minimum=1),
         min_score=_int(defaults_raw, "min_score", "config.defaults", 60, minimum=0),
         min_interval_seconds=min_interval,
         max_interval_seconds=max_interval,
+        min_navigation_interval_seconds=min_navigation,
+        max_navigation_interval_seconds=max_navigation,
         headless=_bool(defaults_raw, "headless", "config.defaults", False),
         page_timeout_seconds=_float(defaults_raw, "page_timeout_seconds", "config.defaults", 30.0, minimum=1),
         dedupe_window_days=_int(defaults_raw, "dedupe_window_days", "config.defaults", 7, minimum=1),

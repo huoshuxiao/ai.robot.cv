@@ -13,6 +13,29 @@
 - **回归**：`tests/test_reporter.py` 31 项通过；最终全量 `pytest` EXIT=0，`--collect-only` 现读 19 个测试文件、437 项。`ruff check src tests start_jobbot.py`、`git diff --check` 均通过。未提交、未 push。
 - **旧 run 退出验收**：用户于 15:27 启动的旧 run `164074` 使用修复前加载的代码。父进程退出时 worker `164077` 仍在，自动清理器据 `runners_remaining=[164077]` 保留看门狗 `121605`，未误杀；待 worker 也退出、`other_runner_pids()` 现读为空后清理残留看门狗。最终回执 `logs/post-run-watchdog-cleanup-20261127-final.json` 现读 `watchdogs_before=[121605] / watchdogs_after=[]`，日志清理前后及停止后 3 秒均为 2482704 字节。本条为未提交履历中的过期“未查”句，已就地更正。
 
+## 2026-11-29 三平台访问限制实测（只计划 3/3/3）
+
+- **配置现读**：三平台启用，默认每轮 3 条；发送间隔 20–45 秒，导航间隔 2–5 秒，扩展 `0.5.77`。按只计划入口执行 `.venv/bin/python start_jobbot.py`，未发送简历或招呼语，台账增量 0。
+- **实测结果**：`boss1795882826 / zhaopin1795882826 / 51job1795882826` 均 `active=false / phase=done / results=3 / 过闸=3 / error=null / requires_action=null`。主进程 EXIT=0，三平台审计均 EXIT=0；运行 3069.1 秒。全程无验证码、封锁、访问受限或桥错误。
+- **过程读数**：BOSS handled=148/skipped=144/filtered=20，智联 handled=24/skipped=20/filtered=134，51job handled=17/skipped=14/filtered=30。跳过均为薪资、学历、外语、城市或排除词硬闸；AI 队列长等待曾触发 400 秒心跳告警，但桥随后返回 `score=74/71/76` 等有效结果，确认不是扩展卡死。
+- **验收尺修复**：只计划收官后看门狗按设计退出，旧 `run_acceptance.py` 仍把“场外进程=0”判红，出现“红 1＋文案说正常”的矛盾。新增 `判5()` 纯函数，场外一律“判不了”，跑场中才检查进程与帧龄；正负例覆盖场外、进程缺失、帧龄超时、无帧。复跑验收 `[清单] 过=6｜判不了=3｜红=0`。
+- **证据**：`logs/plan-acceptance-1795882826.json`；主日志 `bridge-start-20261129-002025.log`、`store-watch-start-20261129-002026.log`。未提交、未 push。
+
+## 2026-11-28 全平台搜索/详情/发送限速与随机间隔
+
+- **根因**：扩展 `autoSendDelayMs` 把随机函数对象 `random` 直接相乘，未调用 `random()`，返回值恒为 `NaN`；`nextSendAt=Date.now()+NaN` 与 `delayMs>0` 同时失效，实际发送间隔被跳过。这是 17.698 秒、7.816 秒违规间隔的共同根因。
+- **修复**：发送随机延迟改为 `random() * (max-min)`；新增导航随机延迟同一正确实现，默认 2–5 秒。`autoSendWaitMs` 仍保留最后记录时间兜底，两层共同守住 20–45 秒发送间隔。
+- **全平台适配**：`defaults.min/max_navigation_interval_seconds` 进入配置与计划 URL。Python 的 BOSS、智联、51job 共用 `BossAdapter._goto`，每次搜索、翻页、详情访问前随机等待；扩展计划翻页/切换搜索组合按配置随机等待；51job 后台详情标签页打开前也按同一配置随机等待。发送仍沿用原 20–45 秒随机间隔。
+- **版本与回归**：扩展升 `0.5.77`；新增 Python 限速器/三平台 `_goto` 测试、配置校验、URL 参数、扩展发送/导航/51job 详情随机延迟正负例。全量 `pytest` EXIT=0；Ruff、两个扩展脚本 `node --check`、`git diff --check` 通过。BOSS 仍因平台访问被拦截保持本机禁用，未做平台实跑。
+
+## 2026-11-28 合规平台访问控制（不绕过风控）
+
+- `AGENTS.md` 新规则改为：不绕过验证码、滑块、风控或频率限制；限速与随机间隔运行，遇验证/封锁立即停止并告警，由人工处理。原“绕过平台反爬虫机制”未实现。
+- 扩展 `0.5.76` 新增统一 `platformGuardReason`：按验证/风控 URL、验证组件和页面顶部“请完成验证／安全验证／滑块验证／人机验证／访问受限／异常访问／操作过于频繁”文案识别。`auto_plan` 搜索与等待卡片、`auto_send` 发送前、智联聊天续发均调用守卫；命中后写 `active=false / requires_action=true / error=…请人工处理` 并停止，不重试、不点击。
+- 发送继续使用既有 `defaults.min_interval_seconds=20 / max_interval_seconds=45` 随机间隔，并由 `0.5.75` 的最后记录时间兜底；本次未放宽限速或去重。
+- BOSS 平台报告访问被拦截后，本机 `config/config.yaml` 已将 `platforms.boss.enabled` 置为 `false`，防止人工验证前误跑；该配置文件按仓库规则不入版本控制。智联、51job 保持启用。
+- 回归：新增 Node 正负例覆盖正常页放行、验证 URL/文案/组件拦截、停止状态与人工接管告警落盘；全量 `pytest` EXIT=0。测试夹具显式启用 BOSS，避免把本机临时停机状态带进离线回归。
+
 ## 2026-11-27 发送最小间隔兜底修复（0.5.75）
 
 - **实跑缺陷**：最终场 BOSS 前三条记录时间为 18:55:10.638、18:55:28.336、18:57:35.334，首间隔 17.698 秒，低于配置下限 20 秒；第二间隔 126.998 秒。扩展发送状态现读 `minIntervalSeconds=20 / maxIntervalSeconds=45 / extVersion=0.5.74`，排除配置未加载。

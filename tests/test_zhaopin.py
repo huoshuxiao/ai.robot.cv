@@ -172,7 +172,7 @@ def test_zhaopin_extension_matches_search_root(tmp_cfg):
     root = Path(__file__).resolve().parents[1]
     manifest = json.loads((root / "extension" / "manifest.json").read_text(encoding="utf-8"))
     content = (root / "extension" / "content.js").read_text(encoding="utf-8")
-    assert manifest["version"] == "0.5.75"
+    assert manifest["version"] == "0.5.77"
     assert "offscreen" in manifest["permissions"]
     assert "https://i.zhaopin.com/*" in manifest["host_permissions"]
     assert "https://i.zhaopin.com/im*" in manifest["content_scripts"][0]["matches"]
@@ -439,6 +439,9 @@ def test_auto_send_timing_guard(root):
     body = content.split("// BEGIN autoSendTiming", 1)[1].split(
         "// END autoSendTiming", 1
     )[0]
+    delay_body = content.split("// BEGIN autoSendDelayMs", 1)[1].split("\n", 1)[1].split(
+        "// END autoSendDelayMs", 1
+    )[0]
     script = f"""
       const PLATFORM = 'boss';
       const AUTO_SEND_KEY = 'jobbotAutoSendState';
@@ -451,6 +454,7 @@ def test_auto_send_timing_guard(root):
       let active = 0;
       let maxActive = 0;
       {body}
+      {delay_body}
       if (autoSendWaitMs({{nextSendAt: 1000}}, 0) !== 1000) throw new Error('未来闸值算错');
       if (autoSendWaitMs({{nextSendAt: 1000}}, 1200) !== 0) throw new Error('过期闸值未放行');
       const timed = {{nextSendAt: 0, minIntervalSeconds: 20, records: [{{time: new Date(1000).toISOString()}}]}};
@@ -467,7 +471,75 @@ def test_auto_send_timing_guard(root):
         withAutoSendLock({{run: 'r1'}}, operation),
       ]);
       if (maxActive !== 1) throw new Error('并发标签页绕过单飞锁');
-      console.log('AUTO_SEND_TIMING_CASES=5 RED=0');
+      const sendMin = autoSendDelayMs({{minIntervalSeconds: 20, maxIntervalSeconds: 45}}, () => 0);
+      const sendMax = autoSendDelayMs({{minIntervalSeconds: 20, maxIntervalSeconds: 45}}, () => 1);
+      if (sendMin !== 20000 || sendMax !== 45000) throw new Error('发送随机间隔仍为 NaN 或边界错');
+      console.log('AUTO_SEND_TIMING_CASES=7 RED=0');
+    """
+    result = subprocess.run([node, "-e", script], text=True, capture_output=True)
+    assert result.returncode == 0, result.stderr
+    assert "RED=0" in result.stdout
+
+
+def test_auto_navigation_delay_is_configured_random_interval(root):
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if node is None:
+        import pytest
+        pytest.skip("node 不可用")
+    content = (root / "extension" / "content.js").read_text(encoding="utf-8")
+    body = content.split("// BEGIN autoNavigationDelayMs", 1)[1].split(
+        "// END autoNavigationDelayMs", 1
+    )[0]
+    script = f"""
+      {body}
+      const navState = {{minNavigationSeconds: 2, maxNavigationSeconds: 5}};
+      if (autoNavigationDelayMs(navState, () => 0) !== 2000) throw new Error('下限错');
+      if (autoNavigationDelayMs(navState, () => 1) !== 5000) throw new Error('上限错');
+      const zeroState = {{minNavigationSeconds: 0, maxNavigationSeconds: 0}};
+      if (autoNavigationDelayMs(zeroState, () => 0.5) !== 0) throw new Error('零 interval 错');
+      console.log('NAVIGATION_DELAY_CASES=3 RED=0');
+    """
+    result = subprocess.run([node, "-e", script], text=True, capture_output=True)
+    assert result.returncode == 0, result.stderr
+    assert "RED=0" in result.stdout
+
+
+def test_platform_guard_stops_without_bypass(root):
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if node is None:
+        import pytest
+        pytest.skip("node 不可用")
+    content = (root / "extension" / "content.js").read_text(encoding="utf-8")
+    body = content.split("// BEGIN platformGuard", 1)[1].split(
+        "// END platformGuard", 1
+    )[0]
+    script = f"""
+      const location = {{href: 'https://www.zhipin.com/web/geek/job'}};
+      const document = {{body: {{innerText: 'Java 后端开发'}}}};
+      const q = () => null;
+      const setStatus = (value) => {{ globalThis.status = value; }};
+      const console = {{error: () => {{}}, log: (value) => process.stdout.write(value + '\\n')}};
+      {body}
+      if (platformGuardReason(location.href, document.body.innerText, false) !== '') throw new Error('正常页误拦');
+      const verifyUrl = 'https://www.zhipin.com/web/passport/zp/verify.html';
+      if (!platformGuardReason(verifyUrl, '', false)) throw new Error('验证 URL 未拦');
+      if (!platformGuardReason('https://x/', '请完成安全验证', false)) throw new Error('验证文案未拦');
+      if (!platformGuardReason('https://x/', '', true)) throw new Error('验证组件未拦');
+      const state = {{run: 'r1', active: true, records: []}};
+      let saved = null;
+      const save = async (value) => {{ saved = JSON.parse(JSON.stringify(value)); }};
+      if (await stopForPlatformGuard(state, save)) throw new Error('正常页被停止');
+      location.href = 'https://www.zhipin.com/web/passport/zp/verify.html';
+      if (!await stopForPlatformGuard(state, save)) throw new Error('验证页未停止');
+      if (state.active !== false || state.requires_action !== true) throw new Error('停止状态未落盘');
+      if (!saved || !saved.error.includes('人工处理')) throw new Error('人工接管告警缺失');
+      console.log('PLATFORM_GUARD_CASES=5 RED=0');
     """
     result = subprocess.run([node, "-e", script], text=True, capture_output=True)
     assert result.returncode == 0, result.stderr

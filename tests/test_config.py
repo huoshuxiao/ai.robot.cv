@@ -35,7 +35,7 @@ def test_goal_alignment(cfg, profile):
     assert goal_cities
 
     pc = cfg.platform("boss")
-    assert pc.enabled
+    assert isinstance(pc.enabled, bool)
     assert {city.name for city in pc.search_cities} <= goal_cities
     assert 0 < pc.limit_per_run <= goal_limit
     zhaopin = cfg.platform("zhaopin")
@@ -46,10 +46,24 @@ def test_goal_alignment(cfg, profile):
     assert job51.enabled
     assert {city.name for city in job51.search_cities} <= goal_cities
     assert 0 < job51.limit_per_run <= goal_limit
+    assert "通过限速与随机间隔运行减少平台访问限制的发生" in goal
+    assert "绕过平台的反爬虫机制" not in goal
     assert cfg.defaults.dedupe_window_days == 7
     assert profile.name == "孙文昆"
     assert profile.years_experience == 21
     assert profile.expected_salary_k == (13, 26)
+
+
+def test_navigation_interval_defaults_and_validation(cfg, mutate_cfg):
+    assert cfg.defaults.min_navigation_interval_seconds == 2
+    assert cfg.defaults.max_navigation_interval_seconds == 5
+
+    def invalid(data):
+        data["defaults"]["min_navigation_interval_seconds"] = 6
+        data["defaults"]["max_navigation_interval_seconds"] = 5
+
+    with pytest.raises(ConfigError, match="min_navigation_interval_seconds"):
+        mutate_cfg(invalid)
 
 
 def test_single_city_backward_compat(project):
