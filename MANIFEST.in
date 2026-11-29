@@ -1,8 +1,11 @@
 include README.md
-include AGENTS.md
-include CHANGELOG.md
 include start_jobbot.py
 recursive-include config selectors.*.yaml
 recursive-include extension *
+exclude extension/profile.js
 recursive-include .qoder/skills *.md *.py
-recursive-include data/verify-20261104 *.py
+include data/verify-20261104/audit_run.py
+include data/verify-20261104/store_watch.py
+include data/verify-20261104/run_acceptance.py
+include data/verify-20261104/run_limit10_acceptance.py
+prune tests

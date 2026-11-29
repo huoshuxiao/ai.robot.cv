@@ -202,7 +202,7 @@ def test_51job_extension_registered(root):
     manifest = json.loads((root / "extension" / "manifest.json").read_text(encoding="utf-8"))
     content = (root / "extension" / "content.js").read_text(encoding="utf-8")
     background = (root / "extension" / "background.js").read_text(encoding="utf-8")
-    assert manifest["version"] == "0.5.77"
+    assert manifest["version"] == "0.5.78"
     assert "https://we.51job.com/*" in manifest["host_permissions"]
     assert "https://jobs.51job.com/*" in manifest["host_permissions"]
     assert "https://we.51job.com/pc/search*" in manifest["content_scripts"][0]["matches"]
@@ -219,6 +219,10 @@ def test_51job_extension_registered(root):
     assert 'q(".apply-btn-new")' in content
     assert 'location.hostname === "jobs.51job.com"' in content
     assert "job51ApplySuccess" in content
+    assert "current.resumeLocalName" in content
+    assert "current.resumeNonLocalName" in content
+    assert "孙文昆-大连" not in content
+    assert "孙文昆-北上广深" not in content
     assert ".attachment_resume_dialog" in content
     assert 'auto: "apply"' in content
     assert "attempt < 3" in content

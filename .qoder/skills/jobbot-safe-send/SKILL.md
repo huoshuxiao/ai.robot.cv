@@ -11,7 +11,7 @@ description: 在用户明确授权后执行 ai.robot.cv 真实发送。用于 `-
 
 ## 发送前
 
-1. 现读 `AGENTS.md` 与 `config/config.yaml`，确认平台、数量、20–45 秒发送间隔、2–5 秒导航间隔和 7 日去重。
+1. 现读 `AGENTS.md`、`config/config.yaml` 与 `config/profile.yaml`，确认平台、数量、20–45 秒发送间隔、2–5 秒导航间隔和 7 日去重；档案必须属于当前使用者，先运行 `jobbot --config config/config.yaml sync-profile`。
 2. 运行 `doctor`，确认登录态、模型、浏览器和台账可用。
 3. 检查无其他 runner；阅读已有计划，核对公司职位去重、薪资/学历/年龄/外语/境外硬闸。
 4. 如平台曾被拦截，先确认用户已人工完成验证；不得尝试绕过。

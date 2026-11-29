@@ -8,6 +8,7 @@ import pytest
 import yaml
 
 from jobbot.config import ConfigError, load_config, load_profile
+from jobbot.profile_sync import render_profile_js
 
 
 def _goal_section(text: str, heading: str) -> str:
@@ -531,17 +532,20 @@ def test_weaknesses_match_the_supplement_doc(root, profile):
 
 
 def test_extension_profile_carries_the_same_weaknesses(root, profile):
-    """扩展里的 profile.js 是 YAML 的第二份副本，改档案不同步就报红。
+    """验证扩展档案由当前 YAML 生成且仓库模板不携带个人事实。
 
     Args:
         root: 仓库根目录或测试指定的根路径。
         profile: 用于匹配与提示词生成的候选人简历。
     """
-    js = (root / "extension" / "profile.js").read_text(encoding="utf-8")
-    assert "weaknesses:" in js
-    assert f'note: "{profile.education["note"]}"' in js
-    block = js.split("weaknesses:", 1)[1].split("]", 1)[0]
+    js = render_profile_js(profile)
+    assert '"weaknesses":' in js
+    assert f'"note": "{profile.education["note"]}"' in js
+    block = js.split('"weaknesses":', 1)[1].split("]", 1)[0]
     assert re.findall(r'"([^"]+)"', block) == list(profile.weaknesses)
+    placeholder = (root / "src/jobbot/resources/extension/profile.js").read_text(encoding="utf-8")
+    assert "configured: false" in placeholder
+    assert profile.name not in placeholder
 
 
 def test_missing_config_file(tmp_path):

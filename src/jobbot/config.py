@@ -243,6 +243,8 @@ class PlatformConfig:
     selectors: Path | None = None
     user_data_dir: Path | None = None
     locale: str = "zh-CN"
+    resume_local_name: str = ""
+    resume_non_local_name: str = ""
     extra: dict[str, Any] = field(default_factory=dict)
 
     @property
@@ -573,6 +575,15 @@ def load_profile(path: Path) -> Profile:
         for x in _list(data.get("weaknesses", []), "profile.weaknesses")
         if str(x).strip()
     )
+    if (
+        data["name"].strip() in {"求职者", "请填写姓名"}
+        or data["email"].strip().casefold() == "candidate@example.com"
+        or str(education.get("school") or "").startswith("请填写")
+        or any(str(item.get("company") or "").startswith("请填写") for item in experiences)
+    ):
+        raise ConfigError(
+            "profile 仍是模板占位值；请先填写使用者自己的姓名、邮箱、学历与工作经历"
+        )
     return Profile(
         name=data["name"].strip(),
         gender=str(data.get("gender", "")),
@@ -865,6 +876,7 @@ def _parse_platforms(data: dict[str, Any], defaults: DefaultsConfig, root: Path)
                 raise ConfigError(f"{label}.cities 的 name/code 不能为空")
         selectors = raw.get("selectors")
         user_data_dir = raw.get("user_data_dir")
+        resume_names = _mapping(raw.get("resume_names", {}), f"{label}.resume_names")
         result[name] = PlatformConfig(
             name=name,
             enabled=enabled,
@@ -876,6 +888,8 @@ def _parse_platforms(data: dict[str, Any], defaults: DefaultsConfig, root: Path)
             selectors=_resolve(root, selectors) if isinstance(selectors, str) else None,
             user_data_dir=_resolve(root, user_data_dir) if isinstance(user_data_dir, str) else None,
             locale=str(raw.get("locale", "zh-CN")),
+            resume_local_name=str(resume_names.get("local", "")).strip(),
+            resume_non_local_name=str(resume_names.get("non_local", "")).strip(),
             extra=dict(raw),
         )
     return result

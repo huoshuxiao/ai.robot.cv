@@ -35,6 +35,7 @@ from .browser import find_profile_instances, find_system_chromium
 from .config import Config, ConfigError, Profile, load_config, load_profile
 from .models import Plan
 from .planner import Planner, load_plan_file
+from .profile_sync import sync_extension_profile
 from .ratelimit import RateLimiter
 from .reporter import (
     format_counts,
@@ -345,7 +346,7 @@ def cmd_init(args) -> int:
     for name in ("data", "logs", "reports"):
         (target / name).mkdir(exist_ok=True)
     print(f"已创建工作区：{target}")
-    print("下一步：编辑 config/profile.yaml，运行 jobbot --config config/config.yaml doctor")
+    print("下一步：编辑 config/profile.yaml，运行 jobbot --config config/config.yaml sync-profile，再运行 doctor")
     return EXIT_OK
 
 
@@ -367,6 +368,23 @@ def _packaged_resources_status() -> tuple[bool, str]:
     if missing:
         return False, "缺少：" + "、".join(missing)
     return True, f"完整（{len(required)} 项关键资源）"
+
+
+def cmd_sync_profile(args, cfg: Config, profile: Profile) -> int:
+    """从当前简历配置生成扩展使用的候选人档案。
+
+    Args:
+        args: 命名空间参数。
+        cfg: 已加载的配置对象。
+        profile: 已加载的简历档案。
+
+    Returns:
+        0 表示同步成功，2 表示配置错误。
+    """
+    path = sync_extension_profile(cfg, profile)
+    print(f"扩展档案已同步：{path}")
+    print(f"当前使用者：{profile.name} · {profile.target_title}")
+    return EXIT_OK
 
 
 def cmd_doctor(args, cfg: Config, profile: Profile) -> int:
@@ -682,6 +700,8 @@ def build_plan_url(
     keywords = list(cfg.search.keywords)
     if not keywords:
         raise ConfigError("config.search.keywords 为空，无法生成交互入口 URL")
+    if pc.name == "51job" and (not pc.resume_local_name or not pc.resume_non_local_name):
+        raise ConfigError("51job 需要配置 resume_names.local 与 resume_names.non_local")
     template = load_selectors(pc.selectors)["search_url"]
     params = {
         "jobbot_auto": "auto_plan",
@@ -699,6 +719,8 @@ def build_plan_url(
         "jobbot_max_interval_seconds": str(cfg.defaults.max_interval_seconds),
         "jobbot_min_navigation_interval_seconds": str(cfg.defaults.min_navigation_interval_seconds),
         "jobbot_max_navigation_interval_seconds": str(cfg.defaults.max_navigation_interval_seconds),
+        "jobbot_resume_local": pc.resume_local_name,
+        "jobbot_resume_non_local": pc.resume_non_local_name,
         "jobbot_bridge_port": str(bridge_port),
     }
     base = template.format(
@@ -755,6 +777,8 @@ def cmd_plan_url(args, cfg: Config, profile: Profile) -> int:
               f"{cfg.defaults.min_navigation_interval_seconds}", file=sys.stderr)
         print(f"  jobbot_max_navigation_interval_seconds ← defaults.max_navigation_interval_seconds = "
               f"{cfg.defaults.max_navigation_interval_seconds}", file=sys.stderr)
+        print(f"  jobbot_resume_local     ← platforms.{platform_name}.resume_names.local", file=sys.stderr)
+        print(f"  jobbot_resume_non_local ← platforms.{platform_name}.resume_names.non_local", file=sys.stderr)
         print(f"  jobbot_bridge_port     ← --port = {args.port}", file=sys.stderr)
         print(f"  jobbot_run             ← --run 或 {platform_name}<时间戳>（同 id 会续跑旧计划，换一批就换 id）",
               file=sys.stderr)
@@ -1133,6 +1157,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--path", default="jobbot-workspace", help="目标目录")
     p.add_argument("--force", action="store_true", help="允许覆盖目标目录中的同名文件")
     p.set_defaults(func=cmd_init)
+
+    p = sub.add_parser("sync-profile", help="从 config/profile.yaml 生成扩展候选人档案")
+    p.set_defaults(func=cmd_sync_profile)
 
     p = sub.add_parser("doctor", help="自检配置、浏览器、登录态")
     p.add_argument("--platform", default=None)

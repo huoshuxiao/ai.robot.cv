@@ -320,6 +320,8 @@ def test_plan_url_carries_every_config_value(tmp_cfg, capsys):
     assert params["jobbot_max_navigation_interval_seconds"] == str(
         tmp_cfg.defaults.max_navigation_interval_seconds
     )
+    assert params["jobbot_resume_local"] == tmp_cfg.platform("boss").resume_local_name
+    assert params["jobbot_resume_non_local"] == tmp_cfg.platform("boss").resume_non_local_name
     assert params["jobbot_bridge_port"] == "8765"
 
 
@@ -339,6 +341,22 @@ def test_plan_url_overrides_and_limit(tmp_cfg, capsys):
     assert params["jobbot_limit"] == "1"
     assert params["jobbot_bridge_port"] == "9876"
     assert params["jobbot_cities"] != ""          # 不是扩展内置缺省，而是配置里的城市全量
+
+
+def test_51job_plan_url_carries_resume_names(tmp_cfg, capsys):
+    """验证 51job 计划 URL 携带当前使用者的附件简历名。
+
+    Args:
+        tmp_cfg: 临时项目加载出的应用配置。
+        capsys: pytest 提供的标准输出与标准错误捕获夹具。
+    """
+    code, out, err = run_cli(
+        capsys, "--config", str(tmp_cfg.path), "plan-url", "--platform", "51job", "--run", "j51"
+    )
+    assert code == 0, err
+    params = _plan_hash_params(out.strip().splitlines()[-1])
+    assert params["jobbot_resume_local"] == tmp_cfg.platform("51job").resume_local_name
+    assert params["jobbot_resume_non_local"] == tmp_cfg.platform("51job").resume_non_local_name
 
 
 def test_plan_url_default_run_is_unique_and_encoded(tmp_cfg, capsys):

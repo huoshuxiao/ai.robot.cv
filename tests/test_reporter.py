@@ -281,6 +281,8 @@ def test_start_jobbot_runs_enabled_platforms_in_parallel(monkeypatch, tmp_path, 
     }
 
     class FakeConfig:
+        profile_path = tmp_path / "profile.yaml"
+
         def enabled_platforms(self):
             """实现测试替身的 enabled_platforms 方法。
 
@@ -300,6 +302,8 @@ def test_start_jobbot_runs_enabled_platforms_in_parallel(monkeypatch, tmp_path, 
 
     calls = []
     monkeypatch.setattr(start_jobbot, "load_config", lambda path: FakeConfig())
+    monkeypatch.setattr(start_jobbot, "load_profile", lambda path: SimpleNamespace(name="测试使用者"))
+    monkeypatch.setattr(start_jobbot, "sync_extension_profile", lambda cfg, profile: tmp_path / "profile.js")
     monkeypatch.setattr(start_jobbot, "_login_cookie_present", lambda *args: True)
     monkeypatch.setattr(start_jobbot, "start_bridge", lambda port, config_path: calls.append(("bridge", port)))
 
@@ -393,8 +397,11 @@ def test_parallel_failure_is_not_hidden(monkeypatch, tmp_path, capsys):
         for name in ("boss", "zhaopin")
     }
     cfg = SimpleNamespace(enabled_platforms=lambda: ["boss", "zhaopin"],
-                          platform=lambda name=None: platforms[name or "boss"])
+                          platform=lambda name=None: platforms[name or "boss"],
+                          profile_path=tmp_path / "profile.yaml")
     monkeypatch.setattr(start_jobbot, "load_config", lambda path: cfg)
+    monkeypatch.setattr(start_jobbot, "load_profile", lambda path: SimpleNamespace(name="测试使用者"))
+    monkeypatch.setattr(start_jobbot, "sync_extension_profile", lambda cfg, profile: tmp_path / "profile.js")
     monkeypatch.setattr(start_jobbot, "_login_cookie_present", lambda *args: True)
     monkeypatch.setattr(start_jobbot, "start_bridge", lambda *args: None)
     monkeypatch.setattr(

@@ -44,7 +44,8 @@ import audit_run as ar  # noqa: E402
 
 from jobbot.browser import find_profile_instances, find_system_chromium  # noqa: E402
 from jobbot.cli import _login_cookie_present, build_plan_url  # noqa: E402
-from jobbot.config import ConfigError, load_config  # noqa: E402
+from jobbot.config import ConfigError, load_config, load_profile  # noqa: E402
+from jobbot.profile_sync import sync_extension_profile  # noqa: E402
 
 PY = str(ROOT / ".venv" / "bin" / "python")
 if not Path(PY).exists():
@@ -616,6 +617,9 @@ def _跑(起场时刻) -> int:
     起场日 = 起场时刻.date()  # 跨零点收尾按这一场真的动过哪几天来刷，见 refresh_report 的说明
 
     cfg = load_config(args.config)
+    profile = load_profile(cfg.profile_path)
+    profile_js = sync_extension_profile(cfg, profile)
+    log(f"扩展档案已从 {cfg.profile_path} 同步 → {profile_js}")
     try:
         names = selected_platform_names(cfg, args.platform)
     except ConfigError as exc:

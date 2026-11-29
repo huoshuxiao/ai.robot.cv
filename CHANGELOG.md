@@ -13,6 +13,14 @@
 - **回归**：`tests/test_reporter.py` 31 项通过；最终全量 `pytest` EXIT=0，`--collect-only` 现读 19 个测试文件、437 项。`ruff check src tests start_jobbot.py`、`git diff --check` 均通过。未提交、未 push。
 - **旧 run 退出验收**：用户于 15:27 启动的旧 run `164074` 使用修复前加载的代码。父进程退出时 worker `164077` 仍在，自动清理器据 `runners_remaining=[164077]` 保留看门狗 `121605`，未误杀；待 worker 也退出、`other_runner_pids()` 现读为空后清理残留看门狗。最终回执 `logs/post-run-watchdog-cleanup-20261127-final.json` 现读 `watchdogs_before=[121605] / watchdogs_after=[]`，日志清理前后及停止后 3 秒均为 2482704 字节。本条为未提交履历中的过期“未查”句，已就地更正。
 
+## 2026-11-29 多用户独立简历与配置（0.5.78）
+
+- **个人档案泄漏修复**：包内 `extension/profile.js` 不再硬编码原用户姓名、年龄、学历、经历或项目，改为 `configured=false` 占位；内容脚本遇到未配置档案直接拒绝运行。
+- **当前使用者档案**：新增 `jobbot sync-profile`，从当前工作区 `config/profile.yaml` 生成 `extension/profile.js`；一键启动器在起浏览器前自动同步。`load_profile` 拒绝模板占位姓名、邮箱、学校或公司，避免误发示例简历。
+- **51job 附件简历**：新增 `platforms.51job.resume_names.local/non_local`，随计划 URL 传入扩展；投递时按当前使用者配置选择附件，不再硬编码原用户简历名。
+- **制品隐私**：生产代码与扩展移除原用户姓名和经历示例；源码包排除个人 `config/config.yaml`、`config/profile.yaml`、`AGENTS.md`、`CHANGELOG.md`，只保留脱敏模板、选择器、技能与运行资源。
+- **验证**：虚构第二使用者工作区实跑 `init → 修改 profile → sync-profile → doctor` 通过，生成档案含“林测试”且不含原用户信息；最终 wheel 再次以“周测试”完成 init/sync-profile/51job plan-url 冒烟。全量 `pytest` EXIT=0、收集 461 项；Ruff、JS 语法、`git diff --check` 通过。wheel `jobbot-0.5.78-py3-none-any.whl` sha256 `14a8dc34…79e9`，sdist `jobbot-0.5.78.tar.gz` sha256 `9ca51ca1…ece7`；制品扫描原用户姓名/邮箱/经历命中 0，sdist 不含测试与个人配置。版本统一为 `0.5.78`，未提交、未 push。
+
 ## 2026-11-28 产品化与项目级 Skills
 
 - **版本与入口**：项目版本统一为 `0.5.77`，新增 `jobbot --version`；`pyproject.toml` 提供 `jobbot` console script、dev 构建依赖与递归 package data。

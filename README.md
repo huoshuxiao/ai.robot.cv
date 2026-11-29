@@ -12,12 +12,13 @@ jobbot --version
 jobbot init --path jobbot-workspace
 cd jobbot-workspace
 $EDITOR config/profile.yaml
+jobbot --config config/config.yaml sync-profile
 jobbot --config config/config.yaml doctor
 ./start_jobbot.py                 # 只计划：搜索、评分、生成招呼语
 ./start_jobbot.py --send          # 外发：仅在明确授权后使用
 ```
 
-`jobbot init` 会生成独立工作区，包含脱敏配置模板、浏览器扩展、启动器和验收工具；安装包通过 `pyproject.toml` 提供 `jobbot` 命令与 `jobbot --version`。项目级 Qoder skills 位于 `.qoder/skills/`，覆盖安装配置、只计划、授权发送、监控排障与验收。
+`jobbot init` 会生成独立工作区，包含脱敏配置模板、浏览器扩展、启动器和验收工具；安装包通过 `pyproject.toml` 提供 `jobbot` 命令与 `jobbot --version`。填写 `config/profile.yaml` 后必须运行 `jobbot sync-profile`，扩展只使用当前工作区生成的档案；51job 的附件简历名在 `platforms.51job.resume_names.local/non_local` 配置。项目级 Qoder skills 位于 `.qoder/skills/`，覆盖安装配置、只计划、授权发送、监控排障与验收。
 
 | 技能 | 用途 |
 | --- | --- |

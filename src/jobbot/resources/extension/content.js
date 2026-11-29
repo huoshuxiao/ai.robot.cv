@@ -10,6 +10,10 @@
   window.__jobbotLoaded = true;
 
   const P = window.JOBBOT_PROFILE;
+  if (!P || P.configured === false) {
+    console.error("[jobbot] 候选人档案未配置：请先运行 jobbot sync-profile");
+    return;
+  }
   // 每一枚写进存储的状态都盖上「哪一版扩展写的」。没有这一枚，事后读到 `entryNavigatedFor` 缺失
   // 就分不开「这一场没触发那道闸」与「写它的扩展根本不认识这个字段」——E／F 两格一直卡在这上面。
   // `getManifest()` 在内容脚本里是同步可用的；取不到时留空串，不许让一次状态写盘整条抛出去。
@@ -1871,6 +1875,8 @@
         const maxIntervalSeconds = Number(required("jobbot_max_interval_seconds"));
         const minNavigationSeconds = Number(required("jobbot_min_navigation_interval_seconds"));
         const maxNavigationSeconds = Number(required("jobbot_max_navigation_interval_seconds"));
+        const resumeLocalName = required("jobbot_resume_local");
+        const resumeNonLocalName = required("jobbot_resume_non_local");
         const titleKeywords = parseList(required("jobbot_title_keywords"));
         if (!Number.isInteger(limit) || limit < 1 || !Number.isInteger(maxPages) || maxPages < 1) {
           throw new Error("jobbot_limit / jobbot_max_pages 必须是正整数");
@@ -1883,6 +1889,9 @@
           throw new Error("去重天数或发送/导航间隔配置无效");
         }
         if (!titleKeywords.length) throw new Error("jobbot_title_keywords 不能为空");
+        if (IS_51JOB && (!resumeLocalName || !resumeNonLocalName)) {
+          throw new Error("51job 缺少 resume_names.local / resume_names.non_local 配置");
+        }
         state = {
           run: runId,
           mode: "auto_plan",
@@ -1907,6 +1916,8 @@
           maxIntervalSeconds,
           minNavigationSeconds,
           maxNavigationSeconds,
+          resumeLocalName,
+          resumeNonLocalName,
           duplicates: [],
           filtered: [],
           titleKeywords,
@@ -2596,11 +2607,13 @@
     }
     if (!dialog) return { ok: false, error: "51job 未出现附件简历选择框" };
     const wantLocal = String(current.job.searchCity || current.job.area || "").includes("大连");
+    const resumeName = wantLocal ? current.resumeLocalName : current.resumeNonLocalName;
+    if (!resumeName) return { ok: false, error: "51job 缺少对应地区的附件简历名配置" };
     const resume = Array.from(dialog.querySelectorAll(".attachment_item, .resume_pop .resuSel"))
       .find(/**
         * 按条件筛选或检查集合元素。
         * @param {Element} el 目标 DOM 元素。
-        */ (el) => el.innerText.includes(wantLocal ? "孙文昆-大连" : "孙文昆-北上广深"));
+        */ (el) => el.innerText.includes(resumeName));
     if (!resume) return { ok: false, error: "51job 未找到对应地区的附件简历" };
     (resume.querySelector(".radio") || resume).click();
     await sleep(300);
@@ -2818,6 +2831,8 @@
           currentJobId: null,
           minIntervalSeconds: Math.max(0, Number(plan.minIntervalSeconds) || 0),
           maxIntervalSeconds: Math.max(0, Number(plan.maxIntervalSeconds) || 0),
+          resumeLocalName: plan.resumeLocalName || "",
+          resumeNonLocalName: plan.resumeNonLocalName || "",
         };
         await saveAutoSend(state);
       }
