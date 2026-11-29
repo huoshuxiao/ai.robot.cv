@@ -1,3 +1,5 @@
+"""提供浏览器扩展使用的本地 HTTP 桥，处理评分、精排、招呼语和发送补账。"""
+
 from __future__ import annotations
 
 import json
@@ -35,7 +37,12 @@ def card_scan(text: object) -> tuple[int, int | None]:
     只报数、不改判定：第 12 号的截不截（甲／甲′）还没裁，先把度量落在**每一行**流水上，
     这样"这一场有多少岗的分数可能来自隔壁岗"不必再去翻快照帧。
     要求"城市＋一段职位名＋薪资"三段齐全才算卡片：本岗自己写「Base 深圳 20-30K」不算（11-18 实测 0 命中）。
-    """
+
+    Args:
+        text: 待处理文本。
+
+    Returns:
+        (列表卡命中数, 首个命中起点或 None) 元组。"""
     串 = str(text or "")
     中 = CITY_CARD_RE.findall(串)
     首 = CITY_CARD_RE.search(串)
@@ -52,7 +59,13 @@ CARD_TRIM_FROM = 120
 
 
 def clean_description(text: object) -> str:
-    """《职位描述》里属于本岗的那一段：第一枚列表卡（且出现在 120 字之后）之后的内容丢掉。"""
+    """《职位描述》里属于本岗的那一段：第一枚列表卡（且出现在 120 字之后）之后的内容丢掉。
+
+    Args:
+        text: 待处理文本。
+
+    Returns:
+        首个晚于阈值的列表卡之前的岗位描述。"""
     串 = str(text or "")
     _, 首 = card_scan(串)
     if 首 is None or 首 < CARD_TRIM_FROM:
@@ -63,7 +76,14 @@ def clean_description(text: object) -> str:
 def verdict_row(stage: str, job: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
     """流水里的一行判定。stage 区分 score / ai_score / greeting：
     过去只有招呼语那一腿写盘，被规则闸或精排拦下的岗位在文件里查不到，只能翻终端日志。
-    """
+
+    Args:
+        stage: 判定阶段，例如 score、ai_score 或 greeting。
+        job: 扩展请求中的职位字典。
+        result: 构造流水行所需的判定结果字典。
+
+    Returns:
+        可直接写入 JSONL 的判定行字典。"""
     row: dict[str, Any] = {
         "time": now_local().isoformat(timespec="seconds"),
         "stage": stage,
@@ -142,6 +162,14 @@ def verdict_row(stage: str, job: dict[str, Any], result: dict[str, Any]) -> dict
 
 
 def record_verdict(cfg: Config, stage: str, job: dict[str, Any], result: dict[str, Any], logger=None) -> None:
+    """将单条判定写入 JSONL 流水，写入失败时仅记录日志。
+
+    Args:
+        cfg: 完整项目配置。
+        stage: 判定阶段，例如 score、ai_score 或 greeting。
+        job: 扩展请求中的职位字典。
+        result: 要写入流水的判定结果字典。
+        logger: 日志记录器；为 None 时使用模块默认记录器。"""
     try:
         append_verdict(cfg.storage.verdicts, verdict_row(stage, job, result))
     except OSError as exc:
@@ -150,6 +178,13 @@ def record_verdict(cfg: Config, stage: str, job: dict[str, Any], result: dict[st
 
 
 def job_from_payload(payload: dict[str, Any]) -> Job:
+    """将扩展请求载荷转换为职位模型并清理串岗描述。
+
+    Args:
+        payload: HTTP JSON 请求载荷。
+
+    Returns:
+        归一化后的 Job 对象。"""
     raw = payload.get("job") if isinstance(payload.get("job"), dict) else payload
     tags = raw.get("tags") or []
     if not isinstance(tags, list):
@@ -171,7 +206,14 @@ def job_from_payload(payload: dict[str, Any]) -> Job:
 
 
 def city_for_payload(cfg: Config, payload: dict[str, Any]) -> str:
-    """按候选所属城市评分；扩展没带 searchCity（旧版/单城手工）时退回配置里那一个城市。"""
+    """按候选所属城市评分；扩展没带 searchCity（旧版/单城手工）时退回配置里那一个城市。
+
+    Args:
+        cfg: 完整项目配置。
+        payload: HTTP JSON 请求载荷。
+
+    Returns:
+        用于评分的城市名称。"""
     raw = payload.get("job") if isinstance(payload.get("job"), dict) else payload
     platform = str((raw or {}).get("platform") or payload.get("platform") or "boss")
     return str((raw or {}).get("searchCity") or "").strip() or cfg.platform(platform).city
@@ -182,7 +224,14 @@ def ledger_duplicate(cfg: Config, job: Job, logger: Any = None) -> tuple[bool, s
 
     返回 `(是否重复, 原因, 读取错误)`。台账读不到（被另一个 `jobbot` 进程占着、路径不对）时**放行**：
     这条闸只做「拦重复」，既不许反过来变成「读不到就不投」，也不许让一次读盘失败把整场跑挂。
-    """
+
+    Args:
+        cfg: 完整项目配置。
+        job: 待搜索、补充或发送的职位。
+        logger: 日志记录器；为 None 时使用模块默认记录器。
+
+    Returns:
+        (是否重复, 原因, 读取错误) 元组。"""
     try:
         duplicate, reason = Storage(cfg.storage.db).is_duplicate(
             job.platform,
@@ -199,7 +248,14 @@ def ledger_duplicate(cfg: Config, job: Job, logger: Any = None) -> tuple[bool, s
 
 
 def _score_from_cache(job_id: str, platform: str = "boss") -> int | None:
-    """扩展发 `/mark_sent` 时不带分数；先在本场结果缓存里按平台+job_id 找回。"""
+    """扩展发 `/mark_sent` 时不带分数；先在本场结果缓存里按平台+job_id 找回。
+
+    Args:
+        job_id: 职位唯一标识。
+        platform: 平台配置对象或平台标识。
+
+    Returns:
+        缓存中的分数；未找到或非法时返回 None。"""
     for result in reversed(list(_RESULT_CACHE.values())):
         if result.get("job_id") == job_id and result.get("platform", "boss") == platform:
             try:
@@ -210,7 +266,15 @@ def _score_from_cache(job_id: str, platform: str = "boss") -> int | None:
 
 
 def _score_from_verdicts(cfg: Config, job_id: str, platform: str = "boss") -> int | None:
-    """缓存被挤掉或桥刚重启时，退到 `verdicts.jsonl` 倒着找同平台同 job_id。"""
+    """缓存被挤掉或桥刚重启时，退到 `verdicts.jsonl` 倒着找同平台同 job_id。
+
+    Args:
+        cfg: 完整项目配置。
+        job_id: 职位唯一标识。
+        platform: 平台配置对象或平台标识。
+
+    Returns:
+        流水中的分数；未找到或读取失败时返回 None。"""
     try:
         lines = Path(cfg.storage.verdicts).read_text(encoding="utf-8").splitlines()
     except OSError:
@@ -238,7 +302,14 @@ def make_mark_sent(cfg: Config, payload: dict[str, Any], logger=None) -> dict[st
     于是浏览器里 `auto_send` 刚发出去的岗位，在有人跑一次导入之前，去重闸根本看不见
     ⇒ 这段时差里同公司同职位会被再发一次。这个端点就是把"发过"这件事当场钉进 `applications`。
     失败**不许抛**：消息已经发出去了，补账不能反过来把发送挂住——所以只回 `ok=false`＋原因，让扩展记日志。
-    """
+
+    Args:
+        cfg: 完整项目配置。
+        payload: HTTP JSON 请求载荷。
+        logger: 日志记录器；为 None 时使用模块默认记录器。
+
+    Returns:
+        补账结果字典，ok 表示写入成功。"""
     job = job_from_payload(payload)
     if not job.job_id or not job.title or not job.company:
         return {
@@ -288,7 +359,16 @@ def make_mark_sent(cfg: Config, payload: dict[str, Any], logger=None) -> dict[st
 
 
 def make_score(cfg: Config, profile: Profile, payload: dict[str, Any], logger: Any = None) -> dict[str, Any]:
-    """只做规则评分，不生成招呼语；自动搜索先用它把整池候选过一遍。"""
+    """只做规则评分，不生成招呼语；自动搜索先用它把整池候选过一遍。
+
+    Args:
+        cfg: 完整项目配置。
+        profile: 候选人简历档案。
+        payload: HTTP JSON 请求载荷。
+        logger: 日志记录器；为 None 时使用模块默认记录器。
+
+    Returns:
+        规则评分、硬闸和台账去重结果字典。"""
     job = job_from_payload(payload)
     if not job.title:
         return {"ok": False, "error": "缺少职位标题"}
@@ -322,7 +402,17 @@ def make_ai_score(
     payload: dict[str, Any],
     logger=None,
 ) -> dict[str, Any]:
-    """规则分过线后再做 AI 精排；AI 失败时如实回退规则分，不冒充已精排。"""
+    """规则分过线后再做 AI 精排；AI 失败时如实回退规则分，不冒充已精排。
+
+    Args:
+        cfg: 完整项目配置。
+        profile: 候选人简历档案。
+        ai_client: AI 客户端；为 None 时只生成模板。
+        payload: HTTP JSON 请求载荷。
+        logger: 日志记录器；为 None 时使用模块默认记录器。
+
+    Returns:
+        规则与 AI 合并后的评分结果字典。"""
     job = job_from_payload(payload)
     if not job.title:
         return {"ok": False, "error": "缺少职位标题", "ai_applied": False}
@@ -388,7 +478,13 @@ def _merged_score_for(cfg: Config, job_id: str) -> int | None:
     （11-18 现场两枚：宾途 77/80、途游 76/92；7 枚里两侧都有，不是只写高）。
     来源顺序：本场结果缓存里的 `ai_score` 结果 → 流水里最后一条该岗的 `ai_score` 行 → 拿不到就 None
     （拿不到时调用方退回规则分，并**照样把规则分记在 `rule_score` 那一格**，两种数各留一处，不做平均）。
-    """
+
+    Args:
+        cfg: 完整项目配置。
+        job_id: 职位唯一标识。
+
+    Returns:
+        过闸使用的合并分；无法确定时返回 None。"""
     for result in reversed(list(_RESULT_CACHE.values())):
         if result.get("job_id") == job_id and result.get("ai_applied"):
             try:
@@ -418,6 +514,17 @@ def _merged_score_for(cfg: Config, job_id: str) -> int | None:
 def make_greeting(
     cfg: Config, profile: Profile, ai_client: AIClient, payload: dict[str, Any], logger=None
 ) -> dict[str, Any]:
+    """执行规则匹配和招呼语生成，并返回发送闸使用的分数及审计字段。
+
+    Args:
+        cfg: 完整项目配置。
+        profile: 候选人简历档案。
+        ai_client: AI 客户端；为 None 时只生成模板。
+        payload: HTTP JSON 请求载荷。
+        logger: 日志记录器；为 None 时使用模块默认记录器。
+
+    Returns:
+        招呼语、来源、过闸分数及审计字段字典。"""
     job = job_from_payload(payload)
     if not job.title:
         return {"ok": False, "error": "缺少职位标题", "greeting": "", "source": ""}
@@ -472,7 +579,13 @@ def make_greeting(
 
 
 def cache_key(job: dict[str, Any]) -> str:
-    """岗位指纹：页面掉落后续跑会重复请求同一条岗位，用它命中缓存，不再白等 3-5 分钟。"""
+    """岗位指纹：页面掉落后续跑会重复请求同一条岗位，用它命中缓存，不再白等 3-5 分钟。
+
+    Args:
+        job: 待搜索、补充或发送的职位。
+
+    Returns:
+        由平台、职位 ID、标题、公司和描述长度组成的缓存键。"""
     return "|".join(
         [
             str(job.get("platform") or "boss"),
@@ -489,12 +602,23 @@ _RESULT_CACHE_MAX = 64
 
 
 def append_verdict(path: Path, record: dict[str, Any]) -> None:
+    """以追加方式向 JSONL 流水写入一条判定记录。
+
+    Args:
+        path: 文件或目录路径。
+        record: 扩展产生的一条发送记录。"""
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as handle:
         handle.write(json.dumps(record, ensure_ascii=False) + "\n")
 
 
 def serve_bridge(cfg: Config, profile: Profile, port: int = 8765) -> None:
+    """启动本地 HTTP 桥并处理扩展的评分、精排、招呼语和补账请求。
+
+    Args:
+        cfg: 完整项目配置。
+        profile: 候选人简历档案。
+        port: 本地桥监听端口。"""
     logger = logging.getLogger("jobbot.bridge")
     ai_client = AIClient(cfg.ai, profile, logger)
     status = ai_client.prepare()
@@ -518,7 +642,13 @@ def serve_bridge(cfg: Config, profile: Profile, port: int = 8765) -> None:
     )
 
     class Handler(BaseHTTPRequestHandler):
+        """实现浏览器扩展桥的 HTTP 请求处理器。"""
         def _send(self, code: int, data: dict[str, Any]) -> None:
+            """发送带跨域请求头的 JSON HTTP 响应。
+
+            Args:
+                code: HTTP 响应状态码。
+                data: 待校验、转换或保存的字典数据。"""
             body = json.dumps(data, ensure_ascii=False).encode("utf-8")
             self.send_response(code)
             self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -536,6 +666,11 @@ def serve_bridge(cfg: Config, profile: Profile, port: int = 8765) -> None:
         def _run_ai(
             self, endpoint: str, operation: Callable[[], dict[str, Any]]
         ) -> tuple[dict[str, Any], float]:
+            """串行执行 AI 操作并记录排队与执行耗时。
+
+            Args:
+                endpoint: 执行排队计时的 AI 端点名称。
+                operation: 无参数并返回结果字典的 AI 操作。"""
             queued_at = time.monotonic()
             with _AI_LOCK:
                 queue_wait = time.monotonic() - queued_at
@@ -547,6 +682,7 @@ def serve_bridge(cfg: Config, profile: Profile, port: int = 8765) -> None:
             return result, round(time.monotonic() - started, 1)
 
         def do_OPTIONS(self) -> None:
+            """处理浏览器扩展跨域预检请求。"""
             self.send_response(204)
             self.send_header("Access-Control-Allow-Origin", "*")
             self.send_header("Access-Control-Allow-Headers", "Content-Type")
@@ -556,6 +692,7 @@ def serve_bridge(cfg: Config, profile: Profile, port: int = 8765) -> None:
             self.end_headers()
 
         def do_GET(self) -> None:
+            """处理桥健康检查请求，其余路径返回 404。"""
             if self.path == "/health":
                 self._send(
                     200,
@@ -570,6 +707,7 @@ def serve_bridge(cfg: Config, profile: Profile, port: int = 8765) -> None:
             self._send(404, {"ok": False, "error": "not found"})
 
         def do_POST(self) -> None:
+            """分发评分、精排、招呼语和发送补账端点。"""
             logger.info("bridge POST %s", self.path)
             if self.path not in ("/ai_greeting", "/score", "/ai_score", "/mark_sent"):
                 self._send(404, {"ok": False, "error": "not found"})
@@ -697,6 +835,10 @@ def serve_bridge(cfg: Config, profile: Profile, port: int = 8765) -> None:
             self._send(200, result)
 
         def log_message(self, *args: Any) -> None:
+            """静默处理标准 HTTP 处理器日志，避免重复输出。
+
+            Args:
+                args: 透传给父类或标准处理器的位置参数。"""
             return None
 
     httpd = ThreadingHTTPServer(("127.0.0.1", port), Handler)

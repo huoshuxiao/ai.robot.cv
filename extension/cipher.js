@@ -1,17 +1,34 @@
+/**
+ * @file BOSS 薪资私用区字体解码器：在页面主世界识别字形并回传数字映射。
+ */
+
 // 在页面主世界运行：只有这里能拿到页面自己声明的 @font-face。
 // 把私用区码位画到 canvas，按「孔洞数 + 细长比 + 字形相似度」一对一还原成数字，结果 postMessage 给内容脚本。
-(() => {
+(/**
+  * 初始化薪资字体解码流程。
+  */ () => {
   "use strict";
   // 每个数字允许的闭合孔洞数。4 的上三角在很多字形里不闭合，所以 0 和 1 都放过：
   // 实测这个版本的字体里 4 在 12×12 栅格下数到 0 个洞，硬卡 1 会让匹配无解。
   const DIGIT_HOLES = { 0: [1], 1: [0], 2: [0], 3: [0], 4: [0, 1], 5: [0], 6: [1], 7: [0], 8: [2], 9: [1] };
   const N = 12;
 
+  /**
+   * 统计二值字形网格中的闭合孔洞数量。
+   * @param {string[]} grid 二值字形网格行。
+  */
   function countHoles(grid) {
     const h = grid.length;
     const w = grid[0].length;
-    const seen = Array.from({ length: h }, () => Array(w).fill(false));
+    const seen = Array.from({ length: h }, /**
+      * 从类数组对象创建数组时转换每个元素。
+      */ () => Array(w).fill(false));
     const stack = [];
+    /**
+     * 将符合条件的相邻背景像素加入泛洪栈。
+     * @param {number} x 网格横坐标。
+     * @param {number} y 网格纵坐标。
+    */
     const push = (x, y) => {
       if (x < 0 || y < 0 || x >= w || y >= h || seen[y][x] || grid[y][x] !== ".") return;
       seen[y][x] = true;
@@ -40,6 +57,11 @@
     return holes;
   }
 
+  /**
+   * 使用指定字体绘制字符并归一化为字形网格及特征。
+   * @param {string} font 用于绘制字形的字体。
+   * @param {string} ch 需要绘制的字符。
+  */
   function glyphShape(font, ch) {
     const size = 96;
     const cs = document.createElement("canvas");
@@ -87,11 +109,19 @@
     return {
       grid,
       holes: countHoles(grid),
-      mass: grid.join("").split("").filter((c) => c === "#").length,
+      mass: grid.join("").split("").filter(/**
+        * 按条件筛选或检查集合元素。
+        * @param {string} c 网格字符。
+        */ (c) => c === "#").length,
       aspect: (maxX - minX + 1) / (maxY - minY + 1),
     };
   }
 
+  /**
+   * 计算两个字形网格的交并比。
+   * @param {*} a 第一个比较对象。
+   * @param {*} b 第二个比较对象。
+  */
   function gridIoU(a, b) {
     let inter = 0;
     let uni = 0;
@@ -107,7 +137,17 @@
   }
 
   // 一对一最大权匹配：孔洞数必须与数字一致，且「细长字形只许是 1、1 只许是细长字形」
+  /**
+   * 在孔洞和宽高比约束下为字形一对一分配数字。
+   * @param {object[]} items 待匹配的字形项。
+   * @param {object} refs 数字参考字形映射。
+  */
   function assignDigits(items, refs) {
+    /**
+     * 计算指定字形与数字参考字形的匹配得分。
+     * @param {number} i 当前项索引。
+     * @param {number} d 候选数字。
+    */
     const score = (i, d) => {
       const r = refs[d];
       if (!r) return -1;
@@ -118,6 +158,11 @@
     let best = { total: -1, map: null };
     const used = new Set();
     const picked = new Array(items.length).fill(null);
+    /**
+     * 递归搜索满足约束条件的最优数字映射。
+     * @param {number} i 当前项索引。
+     * @param {number} acc 累计匹配得分。
+    */
     const walk = (i, acc) => {
       if (best.map && acc + items.length - i <= best.total) return;
       if (i === items.length) {
@@ -138,12 +183,19 @@
     return best.map;
   }
 
+  /**
+   * 读取页面薪资元素当前使用的字体栈。
+  */
   function salaryFontFamily() {
     const el = document.querySelector(".job-salary");
     if (!el) return "";
     return getComputedStyle(el).fontFamily || "";
   }
 
+  /**
+   * 通过消息和页面数据属性发布薪资解码结果。
+   * @param {object} payload 需要发布的解码结果。
+  */
   function post(payload) {
     const message = { type: "jobbot-cipher-map", ...payload };
     // 隔离环境的监听器可能还没挂上（MAIN world 与本脚本同时注入），结果额外写进 data-* 供拉取。
@@ -157,6 +209,10 @@
 
   let lastFailure = "";
 
+  /**
+   * 去除字体名称首尾的引号及空白。
+   * @param {*} value 待处理值。
+  */
   function unquote(value) {
     return String(value || "").trim().replace(/^["']+|["']+$/g, "");
   }
@@ -166,6 +222,10 @@
   //   把「还没渲染」（全是空串）误判成明文 ⇒ 停止重试，真 glyph 迟到了也再也不去看＝漏解；
   //   把「混着私用区」误判成明文 ⇒ 同上，只是这条险由 cipherChars 先兜住。
   // 所以 pending 是默认，plain 只在「有字、且一个私用区字符都没有」时才给。
+  /**
+   * 判断薪资文本处于明文、私用区密文还是尚未渲染状态。
+   * @param {string[]} texts 薪资文本列表。
+  */
   function salaryTextState(texts) {
     const list = texts || [];
     let cipher = 0;
@@ -189,45 +249,82 @@
   }
   // END salaryTextState
 
+  /**
+   * 收集页面中类名包含 salary 的元素的文本。
+  */
   function salaryTexts() {
     const out = [];
-    document.querySelectorAll("[class*='salary']").forEach((el) => out.push(el ? el.innerText || "" : ""));
+    document.querySelectorAll("[class*='salary']").forEach(/**
+      * 遍历集合并处理每个元素。
+      * @param {Element} el 目标 DOM 元素。
+      */ (el) => out.push(el ? el.innerText || "" : ""));
     return out;
   }
 
   // 加密字体未必挂在 .job-salary 上，可能只在里面的子节点；候选要含「最深的含私用区字符元素」的计算字体、
   // salary 元素的字体栈（整串与拆开都试），以及页面注册过的每个 @font-face 家族名。
+  /**
+   * 收集可能用于薪资字体的候选字体栈。
+  */
   function familyCandidates() {
     const out = [];
+    /**
+     * 将字体栈及其中的有效字体名加入候选集合。
+     * @param {*} value 待处理值。
+    */
     const addStack = (value) => {
       const stack = String(value || "").trim();
       if (!stack) return;
       if (!out.includes(stack)) out.push(stack);
-      stack.split(",").forEach((raw) => {
+      stack.split(",").forEach(/**
+        * 遍历集合并处理每个元素。
+        * @param {*} raw raw 参数。
+        */ (raw) => {
         const token = unquote(raw);
         if (!token || ["sans-serif", "serif", "monospace", "initial", "inherit"].includes(token)) return;
         if (!out.includes(token)) out.push(token);
       });
     };
     let deepest = null;
-    document.querySelectorAll("[class*='salary']").forEach((host) => {
-      [host, ...host.querySelectorAll("*")].forEach((el) => {
+    document.querySelectorAll("[class*='salary']").forEach(/**
+      * 遍历集合并处理每个元素。
+      * @param {*} host host 参数。
+      */ (host) => {
+      [host, ...host.querySelectorAll("*")].forEach(/**
+        * 遍历集合并处理每个元素。
+        * @param {Element} el 目标 DOM 元素。
+        */ (el) => {
         const ownsCipher = [...el.childNodes].some(
-          (node) => node.nodeType === 3 && /[\uE000-\uF8FF]/.test(node.textContent || "")
-        );
-        if (ownsCipher && (!deepest || deepest.contains(el))) deepest = el;
-      });
-    });
-    if (deepest) addStack(getComputedStyle(deepest).fontFamily);
-    addStack(salaryFontFamily());
-    if (document.fonts && document.fonts.forEach) document.fonts.forEach((face) => addStack(face.family));
-    return out;
-  }
+  /**
+   * 按条件筛选或检查集合元素。
+   * @param {*} node node 参数。
+   */ (node) => node.nodeType === 3 && /[\uE000-\uF8FF]/.test(node.textContent || "")
+   );
+   if (ownsCipher && (!deepest || deepest.contains(el))) deepest = el;
+   });
+   });
+   if (deepest) addStack(getComputedStyle(deepest).fontFamily);
+   addStack(salaryFontFamily());
+   if (document.fonts && document.fonts.forEach) document.fonts.forEach(/**
+   * 遍历集合并处理每个元素。
+   * @param {*} face face 参数。
+   */ (face) => addStack(face.family));
+   return out;
+   }
 
+   /**
+    * 从候选字符中提取最多十个可区分的有效字形。
+    * @param {Set<number>} chars 候选私用区字符码位集合。
+    * @param {string} font 用于绘制字形的字体。
+  */
   function collectGlyphs(chars, font) {
     const items = [];
     const seenShapes = new Set();
-    for (const code of [...chars].sort((a, b) => a - b)) {
+    for (const code of [...chars].sort(/**
+      * 定义集合元素的排序规则。
+      * @param {*} a 第一个比较对象。
+      * @param {*} b 第二个比较对象。
+      */ (a, b) => a - b)) {
       const shape = glyphShape(font, String.fromCodePoint(code));
       if (!shape || shape.mass < 30) continue;
       if (shape.holes === 1 && shape.mass > 50 && shape.mass < 58 && Math.abs(shape.aspect - 0.4) < 0.01) continue; // 缺字方框
@@ -240,10 +337,19 @@
     return items;
   }
 
+  /**
+   * 识别薪资密文字形并生成或上报数字映射结果。
+  */
   async function solve() {
     const cipherChars = new Set();
-    document.querySelectorAll("[class*='salary']").forEach((el) => {
-      [...(el.innerText || "")].forEach((ch) => {
+    document.querySelectorAll("[class*='salary']").forEach(/**
+      * 遍历集合并处理每个元素。
+      * @param {Element} el 目标 DOM 元素。
+      */ (el) => {
+      [...(el.innerText || "")].forEach(/**
+        * 遍历集合并处理每个元素。
+        * @param {string} ch 需要绘制的字符。
+        */ (ch) => {
         const code = ch.codePointAt(0);
         if (code >= 0xe000 && code <= 0xf8ff) cipherChars.add(code);
       });
@@ -285,17 +391,33 @@
       lastFailure = `候选字体都取不满 10 个字形（最多 ${items.length} 个，需 10 个）｜尝试 ${tried.join(" ") || "无候选字体"}`;
       return false;
     }
-    const stats = items.map((it) => `${it.code.toString(16)}(h${it.shape.holes} a${it.shape.aspect.toFixed(2)} m${it.shape.mass})`).join(" ");
-    const refStats = Object.entries(refs).map(([d, r]) => `${d}(h${DIGIT_HOLES[d]} a${r ? r.aspect.toFixed(2) : "?"})`).join(" ");
+    const stats = items.map(/**
+      * 将集合元素转换为所需数据。
+      * @param {*} it it 参数。
+      */ (it) => `${it.code.toString(16)}(h${it.shape.holes} a${it.shape.aspect.toFixed(2)} m${it.shape.mass})`).join(" ");
+    const refStats = Object.entries(refs).map(/**
+      * 将集合元素转换为所需数据。
+      * @param {number} d 候选数字。
+      * @param {*} r r 参数。
+      */ ([d, r]) => `${d}(h${DIGIT_HOLES[d]} a${r ? r.aspect.toFixed(2) : "?"})`).join(" ");
     const map = assignDigits(items, refs);
     if (!map) {
       post({ map: null, reason: `字形与数字一对一匹配无可行解｜字体=${font}｜字形 ${stats}｜参考 ${refStats}`, family: font });
       return true;
     }
-    post({ map: items.map((it, i) => [it.code, map[i]]), stats, family: font });
+    post({ map: items.map(/**
+      * 将集合元素转换为所需数据。
+      * @param {*} it it 参数。
+      * @param {number} i 当前项索引。
+      */ (it, i) => [it.code, map[i]]), stats, family: font });
     return true;
   }
 
+  /**
+   * 按固定间隔重试薪资解码并在失败后发布诊断信息。
+   * @param {number} attempts 解码尝试次数。
+   * @param {number} gapMs 尝试间隔毫秒数。
+  */
   async function run(attempts, gapMs) {
     for (let i = 0; i < attempts; i += 1) {
       try {
@@ -304,11 +426,17 @@
         post({ map: null, reason: `解码异常 ${error}`, family: salaryFontFamily() || "" });
         return;
       }
-      await new Promise((resolve) => setTimeout(resolve, gapMs));
+      await new Promise(/**
+        * 定义异步任务并由 Promise 通知完成。
+        * @param {Function} resolve Promise 成功回调。
+        */ (resolve) => setTimeout(resolve, gapMs));
     }
     post({ map: null, reason: `${attempts} 次重试（约 ${Math.round((attempts * gapMs) / 1000)} 秒）后仍未解出：${lastFailure}`, family: salaryFontFamily() || "" });
   }
 
+  /**
+   * 字体就绪后启动薪资解码。
+  */
   const start = () => run(12, 1000);
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(start).catch(start);
   else start();

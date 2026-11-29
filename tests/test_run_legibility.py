@@ -20,16 +20,34 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def _流水(路径: Path, 行: list[dict]) -> None:
+    """提供 _流水 辅助逻辑。
+
+    Args:
+        路径: 测试输入参数 路径。
+        行: 测试输入参数 行。
+    """
     路径.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in 行), encoding="utf-8")
 
 
 def _拦句(天: str, 时分: str, 句: str, 平台: str = "boss") -> dict:
+    """提供 _拦句 辅助逻辑。
+
+    Args:
+        天: 测试输入参数 天。
+        时分: 测试输入参数 时分。
+        句: 测试输入参数 句。
+        平台: 测试输入参数 平台。
+    """
     return {"stage": "score", "skipped": True, "time": f"{天}T{时分}+08:00",
             "reasons": [句, "技能命中 Java、Spring Boot（+40）"], "job_id": f"{天}{时分}"}
 
 
 def test_window_split_beats_the_calendar_day(tmp_path):
-    """跨零点那一场的核心断言：给时刻窗 ⇒ 昨天的 88 条不许混进今天那份。"""
+    """跨零点那一场的核心断言：给时刻窗 ⇒ 昨天的 88 条不许混进今天那份。
+
+    Args:
+        tmp_path: pytest 提供的临时目录路径。
+    """
     流水 = tmp_path / "verdicts.jsonl"
     昨 = (date.today() - timedelta(days=1)).isoformat()
     今 = date.today().isoformat()
@@ -64,7 +82,11 @@ def test_window_split_beats_the_calendar_day(tmp_path):
 
 
 def test_breakdown_says_when_the_clock_cannot_be_read(tmp_path):
-    """时间读不动的行要**点名**，不许悄悄少算（缺数据与零事件不许同读数）。"""
+    """时间读不动的行要**点名**，不许悄悄少算（缺数据与零事件不许同读数）。
+
+    Args:
+        tmp_path: pytest 提供的临时目录路径。
+    """
     流水 = tmp_path / "v.jsonl"
     今 = date.today().isoformat()
     _流水(流水, [{"stage": "score", "skipped": True, "time": "这不是时间",
@@ -75,7 +97,11 @@ def test_breakdown_says_when_the_clock_cannot_be_read(tmp_path):
 
 
 def test_fit_histogram_is_a_measurement_not_a_gate(tmp_path):
-    """第 27 号甲：只数档，不判红不拦投递；缺 `ai_fit` 键的旧行要念出来而不是算成 0。"""
+    """第 27 号甲：只数档，不判红不拦投递；缺 `ai_fit` 键的旧行要念出来而不是算成 0。
+
+    Args:
+        tmp_path: pytest 提供的临时目录路径。
+    """
     流水 = tmp_path / "v.jsonl"
     今 = date.today().isoformat()
     行 = [{"stage": "ai_score", "time": f"{今}T01:0{i}:00+08:00", "ai_fit": f, "job_id": f"j{i}"}
@@ -88,7 +114,11 @@ def test_fit_histogram_is_a_measurement_not_a_gate(tmp_path):
 
 
 def _种三场(tmp_cfg) -> Storage:
-    """一天三场：R1 8 条、R2 2 条、R3 10 条（形状与今天台账的 `今日各 run` 一致）。"""
+    """一天三场：R1 8 条、R2 2 条、R3 10 条（形状与今天台账的 `今日各 run` 一致）。
+
+    Args:
+        tmp_cfg: 临时项目加载出的应用配置。
+    """
     from jobbot.models import Job
     st = Storage(tmp_cfg.storage.db)
     for 场, 条数 in (("run-1", 8), ("run-2", 2), ("run-3", 10)):
@@ -101,7 +131,11 @@ def _种三场(tmp_cfg) -> Storage:
 
 
 def test_daily_report_has_the_round_column_and_newest_first(tmp_cfg):
-    """第 21 号那批"日报读起来分不清是哪一场"的修法：加轮次列，最新轮次排前。"""
+    """第 21 号那批"日报读起来分不清是哪一场"的修法：加轮次列，最新轮次排前。
+
+    Args:
+        tmp_cfg: 临时项目加载出的应用配置。
+    """
     st = _种三场(tmp_cfg)
     路径, _ = write_daily_report(st, tmp_cfg.storage.reports_dir, date.today(), None)
     文 = 路径.read_text(encoding="utf-8")
@@ -118,7 +152,11 @@ def test_daily_report_has_the_round_column_and_newest_first(tmp_cfg):
 
 
 def test_more_than_nine_rounds_sorts_numerically(tmp_cfg):
-    """十场以上时：`R10` 按字符串会排到 `R2` 前面 ⇒ 序号必须按数值比（一天 10 场不是幻想场景）。"""
+    """十场以上时：`R10` 按字符串会排到 `R2` 前面 ⇒ 序号必须按数值比（一天 10 场不是幻想场景）。
+
+    Args:
+        tmp_cfg: 临时项目加载出的应用配置。
+    """
     import sqlite3
 
     from jobbot.models import Job
@@ -149,6 +187,7 @@ def test_more_than_nine_rounds_sorts_numerically(tmp_cfg):
 # ---- 看门狗第 23 号（乙）：帧只剩"完整"或"复制中断"两种状态 ----
 
 def _看门狗():
+    """提供 _看门狗 辅助逻辑。"""
     名 = "store_watch"
     路 = ROOT / "data" / "verify-20261104" / "store_watch.py"
     档 = importlib.util.spec_from_file_location(名, 路)
@@ -161,6 +200,9 @@ def test_frame_manifest_is_written_before_the_copy(tmp_path):
     """旧顺序（mkdir→复制→最后写 manifest）会留下"没有 manifest 的帧"，prune 永不认它。
 
     夹具做法：把 `copy_one` 换成"复制第一枚就抛"的假版本 ⇒ 断在中间，看这一帧还认不认得出来。
+
+    Args:
+        tmp_path: pytest 提供的临时目录路径。
     """
     模 = _看门狗()
     源 = tmp_path / "store"
@@ -173,6 +215,12 @@ def test_frame_manifest_is_written_before_the_copy(tmp_path):
     次 = []
 
     def 半路断(p, target):
+        """提供 半路断 辅助逻辑。
+
+        Args:
+            p: 待处理的对象。
+            target: 目标文件、目录或对象。
+        """
         次.append(p.name)
         if len(次) > 1:
             raise RuntimeError("假装被 compaction 抢走")
@@ -193,7 +241,11 @@ def test_frame_manifest_is_written_before_the_copy(tmp_path):
 
 
 def test_prune_keeps_incomplete_frames_and_names_them(tmp_path):
-    """prune 不许把 incomplete 的帧当普通旧帧删掉，也不许看不见它们。"""
+    """prune 不许把 incomplete 的帧当普通旧帧删掉，也不许看不见它们。
+
+    Args:
+        tmp_path: pytest 提供的临时目录路径。
+    """
     模 = _看门狗()
     出 = tmp_path / "frames"
     for i in range(3):
@@ -221,7 +273,13 @@ def test_duration_reads_as_hours_minutes_seconds():
 
 
 def test_main_wrapper_logs_start_and_end_on_every_exit_path(tmp_path, monkeypatch, capsys):
-    """5 条提前 return 的路（登录态缺失等）也必须留下结束时间与时长 ⇒ 计时放在 finally。"""
+    """5 条提前 return 的路（登录态缺失等）也必须留下结束时间与时长 ⇒ 计时放在 finally。
+
+    Args:
+        tmp_path: pytest 提供的临时目录路径。
+        monkeypatch: pytest 提供的环境、属性和模块替换夹具。
+        capsys: pytest 提供的标准输出与标准错误捕获夹具。
+    """
     档 = importlib.util.spec_from_file_location("sj_time", ROOT / "start_jobbot.py")
     模 = importlib.util.module_from_spec(档)
     档.loader.exec_module(模)

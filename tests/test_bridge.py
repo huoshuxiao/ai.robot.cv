@@ -1,10 +1,17 @@
+"""验证桥接服务的评分、招呼语、硬闸、台账与流水记录链路。"""
+
 from __future__ import annotations
 
 import json
 
 
 def payload_for(cfg, job_id: str) -> dict:
-    """夹具是适配器形状，桥吃的是扩展形状（id/area），这里按生产合同转换。"""
+    """夹具是适配器形状，桥吃的是扩展形状（id/area），这里按生产合同转换。
+
+    Args:
+        cfg: 已加载的应用配置。
+        job_id: 职位唯一标识。
+    """
     path = cfg.root / "examples" / "weakness_jobs.json"
     data = json.loads(path.read_text(encoding="utf-8"))
     item = next(x for x in data["jobs"] if x["job_id"] == job_id)
@@ -23,6 +30,12 @@ def payload_for(cfg, job_id: str) -> dict:
 
 
 def test_bridge_response_carries_weakness_risks(cfg, profile):
+    """验证 bridge response carries weakness risks 的预期行为。
+
+    Args:
+        cfg: 已加载的应用配置。
+        profile: 用于匹配与提示词生成的候选人简历。
+    """
     from jobbot.bridge import make_greeting
 
     result = make_greeting(cfg, profile, None, payload_for(cfg, "weak-001"))
@@ -38,6 +51,12 @@ def test_bridge_response_carries_weakness_risks(cfg, profile):
 
 
 def test_bridge_response_has_no_weakness_risk_for_clean_job(cfg, profile):
+    """验证 bridge response has no weakness risk for clean job 的预期行为。
+
+    Args:
+        cfg: 已加载的应用配置。
+        profile: 用于匹配与提示词生成的候选人简历。
+    """
     from jobbot.bridge import make_greeting
 
     result = make_greeting(cfg, profile, None, payload_for(cfg, "weak-002"))
@@ -46,6 +65,12 @@ def test_bridge_response_has_no_weakness_risk_for_clean_job(cfg, profile):
 
 
 def test_bridge_response_carries_softened_requirement_job(cfg, profile):
+    """验证 bridge response carries softened requirement job 的预期行为。
+
+    Args:
+        cfg: 已加载的应用配置。
+        profile: 用于匹配与提示词生成的候选人简历。
+    """
     from jobbot.bridge import make_greeting
 
     result = make_greeting(cfg, profile, None, payload_for(cfg, "weak-003"))
@@ -53,6 +78,12 @@ def test_bridge_response_carries_softened_requirement_job(cfg, profile):
 
 
 def test_bridge_response_carries_threshold_verdict(cfg, profile):
+    """验证 bridge response carries threshold verdict 的预期行为。
+
+    Args:
+        cfg: 已加载的应用配置。
+        profile: 用于匹配与提示词生成的候选人简历。
+    """
     from jobbot.bridge import make_greeting
 
     blocked = make_greeting(cfg, profile, None, payload_for(cfg, "weak-001"))
@@ -64,6 +95,12 @@ def test_bridge_response_carries_threshold_verdict(cfg, profile):
 
 
 def test_score_only_returns_verdict_without_greeting(cfg, profile):
+    """验证 score only returns verdict without greeting 的预期行为。
+
+    Args:
+        cfg: 已加载的应用配置。
+        profile: 用于匹配与提示词生成的候选人简历。
+    """
     from jobbot.bridge import make_score
 
     result = make_score(cfg, profile, payload_for(cfg, "weak-001"))
@@ -78,6 +115,12 @@ def test_score_only_returns_verdict_without_greeting(cfg, profile):
 
 
 def test_excluded_company_is_blocked_before_ai_scoring(cfg, profile):
+    """验证 excluded company is blocked before ai scoring 的预期行为。
+
+    Args:
+        cfg: 已加载的应用配置。
+        profile: 用于匹配与提示词生成的候选人简历。
+    """
     from jobbot.bridge import make_ai_score, make_score
 
     payload = payload_for(cfg, "weak-002")
@@ -97,6 +140,12 @@ def test_excluded_company_is_blocked_before_ai_scoring(cfg, profile):
 
 
 def test_score_only_decodes_boss_salary_font(cfg, profile):
+    """验证 score only decodes boss salary font 的预期行为。
+
+    Args:
+        cfg: 已加载的应用配置。
+        profile: 用于匹配与提示词生成的候选人简历。
+    """
     from jobbot.bridge import make_score
 
     result = make_score(
@@ -123,6 +172,12 @@ class FakeAI:
     enabled = True
 
     def __init__(self, result):
+        """初始化测试替身或辅助对象。
+
+        Args:
+            self: 当前测试类实例。
+            result: 待判断的结果对象。
+        """
         from types import SimpleNamespace
 
         self.result = result
@@ -130,11 +185,19 @@ class FakeAI:
         self.calls = 0
 
     def score_job(self, job, match):
+        """实现测试替身的 score_job 方法。
+
+        Args:
+            self: 当前测试类实例。
+            job: 被测职位数据。
+            match: 规则匹配得到的职位结果。
+        """
         self.calls += 1
         return self.result
 
 
 def pua_passing_payload():
+    """提供 pua_passing_payload 辅助逻辑。"""
     return {
         "job": {
             "id": "pua-pass",
@@ -149,7 +212,12 @@ def pua_passing_payload():
 
 
 def test_search_city_from_payload_beats_platform_default(cfg, profile):
-    """YAML 配了两城时，评分要按候选所属城市判：带 searchCity 才拿得到城市那 8 分、也不报「与目标城市不一致」。"""
+    """YAML 配了两城时，评分要按候选所属城市判：带 searchCity 才拿得到城市那 8 分、也不报「与目标城市不一致」。
+
+    Args:
+        cfg: 已加载的应用配置。
+        profile: 用于匹配与提示词生成的候选人简历。
+    """
     from jobbot.bridge import make_score
 
     base = {
@@ -169,7 +237,12 @@ def test_search_city_from_payload_beats_platform_default(cfg, profile):
 
 
 def test_salary_raw_flows_in_and_conflict_is_blocked(cfg, profile):
-    """两套解码对表：扩展送来的数字与本机表解出的数字不一致 ⇒ 0 分拦下，不发简历。"""
+    """两套解码对表：扩展送来的数字与本机表解出的数字不一致 ⇒ 0 分拦下，不发简历。
+
+    Args:
+        cfg: 已加载的应用配置。
+        profile: 用于匹配与提示词生成的候选人简历。
+    """
     from jobbot.bridge import job_from_payload, make_score
 
     payload = {
@@ -193,6 +266,12 @@ def test_salary_raw_flows_in_and_conflict_is_blocked(cfg, profile):
 
 
 def test_salary_raw_agreeing_is_not_blocked(cfg, profile):
+    """验证 salary raw agreeing is not blocked 的预期行为。
+
+    Args:
+        cfg: 已加载的应用配置。
+        profile: 用于匹配与提示词生成的候选人简历。
+    """
     from jobbot.bridge import make_score
 
     payload = {
@@ -213,6 +292,12 @@ def test_salary_raw_agreeing_is_not_blocked(cfg, profile):
 
 
 def test_ai_score_merges_rule_and_ai(cfg, profile):
+    """验证 ai score merges rule and ai 的预期行为。
+
+    Args:
+        cfg: 已加载的应用配置。
+        profile: 用于匹配与提示词生成的候选人简历。
+    """
     from jobbot.bridge import make_ai_score
 
     ai = FakeAI((90, ["技能强匹配"], ["需确认到岗时间"]))
@@ -228,6 +313,12 @@ def test_ai_score_merges_rule_and_ai(cfg, profile):
 
 
 def test_ai_score_can_block_a_rule_passing_job(cfg, profile):
+    """验证 ai score can block a rule passing job 的预期行为。
+
+    Args:
+        cfg: 已加载的应用配置。
+        profile: 用于匹配与提示词生成的候选人简历。
+    """
     from jobbot.bridge import make_ai_score
 
     ai = FakeAI((0, [], ["岗位方向不符"]))
@@ -239,6 +330,12 @@ def test_ai_score_can_block_a_rule_passing_job(cfg, profile):
 
 
 def test_ai_score_failure_is_visible_without_rule_fallback(cfg, profile):
+    """验证 ai score failure is visible without rule fallback 的预期行为。
+
+    Args:
+        cfg: 已加载的应用配置。
+        profile: 用于匹配与提示词生成的候选人简历。
+    """
     from jobbot.bridge import make_ai_score
 
     result = make_ai_score(cfg, profile, FakeAI(None), pua_passing_payload())
@@ -250,6 +347,12 @@ def test_ai_score_failure_is_visible_without_rule_fallback(cfg, profile):
 
 
 def test_ai_score_skips_ai_when_rule_gate_fails(cfg, profile):
+    """验证 ai score skips ai when rule gate fails 的预期行为。
+
+    Args:
+        cfg: 已加载的应用配置。
+        profile: 用于匹配与提示词生成的候选人简历。
+    """
     from jobbot.bridge import make_ai_score
 
     ai = FakeAI((100, [], []))
@@ -260,11 +363,20 @@ def test_ai_score_skips_ai_when_rule_gate_fails(cfg, profile):
 
 
 def test_verdict_path_defaults_under_data(cfg):
+    """验证 verdict path defaults under data 的预期行为。
+
+    Args:
+        cfg: 已加载的应用配置。
+    """
     assert cfg.storage.verdicts.name == "verdicts.jsonl"
 
 
 def test_bridge_http_writes_verdict_rows_for_every_stage(tmp_path):
-    """接线层面的回归：过去只有招呼语那一腿写流水，被 /score、/ai_score 拦下的岗位在文件里查不到。"""
+    """接线层面的回归：过去只有招呼语那一腿写流水，被 /score、/ai_score 拦下的岗位在文件里查不到。
+
+    Args:
+        tmp_path: pytest 提供的临时目录路径。
+    """
     import contextlib
     import socket
     import threading
@@ -301,6 +413,11 @@ def test_bridge_http_writes_verdict_rows_for_every_stage(tmp_path):
     }
 
     def post(endpoint: str) -> dict:
+        """提供 post 辅助逻辑。
+
+        Args:
+            endpoint: 本地服务端点。
+        """
         data = json.dumps(payload).encode("utf-8")
         req = urllib.request.Request(
             f"http://127.0.0.1:{port}{endpoint}", data=data, headers={"Content-Type": "application/json"}
@@ -330,6 +447,12 @@ def test_bridge_http_writes_verdict_rows_for_every_stage(tmp_path):
 
 
 def test_bridge_serializes_ai_score_and_greeting(tmp_path, monkeypatch):
+    """验证 bridge serializes ai score and greeting 的预期行为。
+
+    Args:
+        tmp_path: pytest 提供的临时目录路径。
+        monkeypatch: pytest 提供的环境、属性和模块替换夹具。
+    """
     import contextlib
     import socket
     import threading
@@ -344,12 +467,29 @@ def test_bridge_serializes_ai_score_and_greeting(tmp_path, monkeypatch):
 
     class FakeAI:
         def __init__(self, *args, **kwargs):
+            """初始化测试替身或辅助对象。
+
+            Args:
+                self: 当前测试类实例。
+                *args: 可变位置参数。
+                **kwargs: 可变关键字参数。
+            """
             pass
 
         def prepare(self):
+            """实现测试替身的 prepare 方法。
+
+            Args:
+                self: 当前测试类实例。
+            """
             return SimpleNamespace(ok=True, provider="local", detail="fake", model="fake")
 
         def unload_all_local(self):
+            """实现测试替身的 unload_all_local 方法。
+
+            Args:
+                self: 当前测试类实例。
+            """
             pass
 
     cfg0 = load_config()
@@ -361,6 +501,12 @@ def test_bridge_serializes_ai_score_and_greeting(tmp_path, monkeypatch):
     max_active = 0
 
     def fake_score(*args, **kwargs):
+        """提供 fake_score 辅助逻辑。
+
+        Args:
+            *args: 可变位置参数。
+            **kwargs: 可变关键字参数。
+        """
         nonlocal active, max_active
         with guard:
             active += 1
@@ -375,6 +521,12 @@ def test_bridge_serializes_ai_score_and_greeting(tmp_path, monkeypatch):
         }
 
     def fake_greeting(*args, **kwargs):
+        """提供 fake_greeting 辅助逻辑。
+
+        Args:
+            *args: 可变位置参数。
+            **kwargs: 可变关键字参数。
+        """
         nonlocal active, max_active
         with guard:
             active += 1
@@ -402,6 +554,11 @@ def test_bridge_serializes_ai_score_and_greeting(tmp_path, monkeypatch):
     errors = []
 
     def post(endpoint):
+        """提供 post 辅助逻辑。
+
+        Args:
+            endpoint: 本地服务端点。
+        """
         try:
             barrier.wait(timeout=5)
             req = urllib.request.Request(
@@ -470,6 +627,11 @@ def test_verdict_row_covers_all_three_stages():
 
 
 def test_record_verdict_appends_one_line_per_stage(tmp_path):
+    """验证 record verdict appends one line per stage 的预期行为。
+
+    Args:
+        tmp_path: pytest 提供的临时目录路径。
+    """
     from dataclasses import replace
 
     from jobbot.bridge import record_verdict
@@ -489,6 +651,11 @@ def test_record_verdict_appends_one_line_per_stage(tmp_path):
 
 
 def test_append_verdict_writes_one_json_per_line(tmp_path):
+    """验证 append verdict writes one json per line 的预期行为。
+
+    Args:
+        tmp_path: pytest 提供的临时目录路径。
+    """
     from jobbot.bridge import append_verdict
 
     path = tmp_path / "nested" / "verdicts.jsonl"
@@ -499,6 +666,7 @@ def test_append_verdict_writes_one_json_per_line(tmp_path):
 
 
 def test_cache_key_tracks_job_identity_and_jd_length():
+    """验证 cache key tracks job identity and jd length 的预期行为。"""
     from jobbot.bridge import cache_key
 
     base = {"id": "j1", "title": "T", "company": "C", "description": "aaa"}
@@ -508,7 +676,12 @@ def test_cache_key_tracks_job_identity_and_jd_length():
 
 
 def _ledger_cfg(cfg, tmp_path):
-    """把台账指到临时库：`cfg` 夹具吃的是仓库真 config，默认 `storage.db` 指向生产 data/jobbot.sqlite3。"""
+    """把台账指到临时库：`cfg` 夹具吃的是仓库真 config，默认 `storage.db` 指向生产 data/jobbot.sqlite3。
+
+    Args:
+        cfg: 已加载的应用配置。
+        tmp_path: pytest 提供的临时目录路径。
+    """
     import dataclasses
 
     storage = dataclasses.replace(cfg.storage, db=tmp_path / "app.sqlite3")
@@ -516,7 +689,13 @@ def _ledger_cfg(cfg, tmp_path):
 
 
 def _mark_sent(storage, job, sent_at):
-    """先按生产路径记一条 planned，再标 sent（`mark_sent` 会把 sent_at 写成当下），需要旧日期时直接改那一列。"""
+    """先按生产路径记一条 planned，再标 sent（`mark_sent` 会把 sent_at 写成当下），需要旧日期时直接改那一列。
+
+    Args:
+        storage: 被测的简历投递台账对象。
+        job: 被测职位数据。
+        sent_at: 简历发送时间。
+    """
     import sqlite3
     from contextlib import closing
 
@@ -528,7 +707,13 @@ def _mark_sent(storage, job, sent_at):
 
 
 def test_score_blocks_job_already_sent_per_ledger(cfg, profile, tmp_path):
-    """台账为准的去重：同公司同职位窗口内已 `sent` ⇒ /score 直接判不过闸，并说明原因。"""
+    """台账为准的去重：同公司同职位窗口内已 `sent` ⇒ /score 直接判不过闸，并说明原因。
+
+    Args:
+        cfg: 已加载的应用配置。
+        profile: 用于匹配与提示词生成的候选人简历。
+        tmp_path: pytest 提供的临时目录路径。
+    """
     from jobbot.bridge import make_score
     from jobbot.models import Job
     from jobbot.storage import Storage, iso, now_local
@@ -553,7 +738,13 @@ def test_score_blocks_job_already_sent_per_ledger(cfg, profile, tmp_path):
 
 
 def test_score_allows_job_whose_ledger_row_is_out_of_window(cfg, profile, tmp_path):
-    """负对照的另一臂：窗口外（8 天前）的同一公司同一职位应当放行——闸不许变成永久黑名单。"""
+    """负对照的另一臂：窗口外（8 天前）的同一公司同一职位应当放行——闸不许变成永久黑名单。
+
+    Args:
+        cfg: 已加载的应用配置。
+        profile: 用于匹配与提示词生成的候选人简历。
+        tmp_path: pytest 提供的临时目录路径。
+    """
     from datetime import timedelta
 
     from jobbot.bridge import make_score
@@ -578,7 +769,13 @@ def test_score_allows_job_whose_ledger_row_is_out_of_window(cfg, profile, tmp_pa
 
 
 def test_score_with_empty_ledger_passes(cfg, profile, tmp_path):
-    """台账读不到任何行 ⇒ 放行（去重不许反过来变成「查不到就不投」）。"""
+    """台账读不到任何行 ⇒ 放行（去重不许反过来变成「查不到就不投」）。
+
+    Args:
+        cfg: 已加载的应用配置。
+        profile: 用于匹配与提示词生成的候选人简历。
+        tmp_path: pytest 提供的临时目录路径。
+    """
     from jobbot.bridge import make_score
 
     ledger_cfg = _ledger_cfg(cfg, tmp_path)
@@ -591,6 +788,11 @@ def test_ledger_skipped_row_does_not_block(cfg, profile, tmp_path):
     """台账里 `status='skipped'` 的行不拦重跑：今天被硬拦的岗位，薪资口径变了明天还得能投。
 
     这是把 `is_duplicate()` 的分支行为钉住（`skipped` 不在任何判重分支里），不是新增逻辑。
+
+    Args:
+        cfg: 已加载的应用配置。
+        profile: 用于匹配与提示词生成的候选人简历。
+        tmp_path: pytest 提供的临时目录路径。
     """
     from jobbot.bridge import make_score
     from jobbot.models import Job
@@ -618,6 +820,11 @@ def test_ledger_planned_row_no_longer_blocks(cfg, profile, tmp_path):
 
     两半都留着：这条现在守的是「planned 别回来咬人」，而「真发过的要拦」由
     `test_score_blocks_job_already_sent_per_ledger` 守；两边都在，才不会把去重整条关掉而没人报警。
+
+    Args:
+        cfg: 已加载的应用配置。
+        profile: 用于匹配与提示词生成的候选人简历。
+        tmp_path: pytest 提供的临时目录路径。
     """
     from jobbot.bridge import make_score
     from jobbot.models import Job
@@ -652,6 +859,11 @@ def test_score_survives_unreadable_ledger(cfg, profile, tmp_path):
     """台账读不了（这里把 db 指成一个目录）⇒ /score 照常出分、按放行处理，并把读取错误如实带回来。
 
     这条挡的是「一次读盘失败把整场自动投递跑挂」——注释里承诺了 fail-open，代码必须真做到。
+
+    Args:
+        cfg: 已加载的应用配置。
+        profile: 用于匹配与提示词生成的候选人简历。
+        tmp_path: pytest 提供的临时目录路径。
     """
     import dataclasses
 
@@ -677,6 +889,10 @@ def test_ai_score_does_not_ask_the_model_for_a_hard_blocked_job(cfg, profile):
 
     这一格挡的是「精排把一个被硬拦的岗位洗白成 passed」——它现在不发生，但靠的是**早退**，
     不是靠合并分算不出来：这条岗规则分 73（≥60），单看分数本该进计划。
+
+    Args:
+        cfg: 已加载的应用配置。
+        profile: 用于匹配与提示词生成的候选人简历。
     """
     from jobbot.bridge import make_ai_score
 
@@ -706,6 +922,12 @@ def test_ai_score_does_not_ask_the_model_for_a_hard_blocked_job(cfg, profile):
 
 
 def test_three_user_hard_gates_reach_send_gate_without_ai(cfg, profile):
+    """验证 three user hard gates reach send gate without ai 的预期行为。
+
+    Args:
+        cfg: 已加载的应用配置。
+        profile: 用于匹配与提示词生成的候选人简历。
+    """
     from jobbot.bridge import make_ai_score
 
     base = {
@@ -737,6 +959,10 @@ def test_greeting_response_names_the_gate_that_blocked_it(cfg, profile):
 
     以前这一腿只带 `passed`，于是「分数不够」与「被硬闸拦下」在 `verdicts.jsonl` 里长成同一种形状
     ——与第廿七批在 `/score` 那侧修掉的是同一个毛病。这里断言的正是「种类看得见」，不是行为变了。
+
+    Args:
+        cfg: 已加载的应用配置。
+        profile: 用于匹配与提示词生成的候选人简历。
     """
     from jobbot.bridge import make_greeting
 
@@ -769,6 +995,11 @@ def test_mark_sent_writes_the_ledger_and_closes_the_dedupe_gap(cfg, profile, tmp
 
     挡的是 2026-11-04 那个时差缺陷：桥对台账只查不写，`mark_sent` 的调用点在 `cli.py` 与
     `extension_import` 里，浏览器 `auto_send` 刚发出去的那几条在这段窗口里根本不存在。
+
+    Args:
+        cfg: 已加载的应用配置。
+        profile: 用于匹配与提示词生成的候选人简历。
+        tmp_path: pytest 提供的临时目录路径。
     """
     from jobbot.bridge import make_mark_sent, make_score
     from jobbot.storage import Storage
@@ -796,6 +1027,10 @@ def test_mark_sent_without_company_writes_nothing(cfg, tmp_path):
     """校验必须走在任何 `Storage()` 之前：`Storage` 会连带建父目录、建一份空库（storage.py:71-73）。
 
     探针／打错的字段名若先进去，磁盘上就留下一份「看着在用、其实空」的台账——去重从此永远放行。
+
+    Args:
+        cfg: 已加载的应用配置。
+        tmp_path: pytest 提供的临时目录路径。
     """
     from jobbot.bridge import make_mark_sent
 
@@ -809,7 +1044,12 @@ def test_mark_sent_without_company_writes_nothing(cfg, tmp_path):
 
 
 def test_mark_sent_failure_is_a_row_not_a_raise(cfg, tmp_path):
-    """消息已经发出去了，补账不能反过来把发送挂住 ⇒ 写不进去只回 `ok=false`＋原因，不许把异常抛到 HTTP 层。"""
+    """消息已经发出去了，补账不能反过来把发送挂住 ⇒ 写不进去只回 `ok=false`＋原因，不许把异常抛到 HTTP 层。
+
+    Args:
+        cfg: 已加载的应用配置。
+        tmp_path: pytest 提供的临时目录路径。
+    """
     import dataclasses
 
     from jobbot.bridge import make_mark_sent
@@ -828,6 +1068,10 @@ def test_mark_sent_failure_is_a_row_not_a_raise(cfg, tmp_path):
 def test_cache_hit_still_writes_a_flow_row(tmp_path, monkeypatch):
     """缓存命中那一腿也必须落一行流水：否则那几条招呼语在 `verdicts.jsonl` 里彻底隐身，
     H 格会把「三条都生成过」读成「只生成过一条」（11-05 15:xx 那场 results=3 只 1 行）。
+
+    Args:
+        tmp_path: pytest 提供的临时目录路径。
+        monkeypatch: pytest 提供的环境、属性和模块替换夹具。
     """
     import contextlib
     import socket
@@ -851,17 +1095,42 @@ def test_cache_hit_still_writes_a_flow_row(tmp_path, monkeypatch):
 
     class FakeClient:
         def __init__(self, *args):
+            """初始化测试替身或辅助对象。
+
+            Args:
+                self: 当前测试类实例。
+                *args: 可变位置参数。
+            """
             pass
 
         def prepare(self):
+            """实现测试替身的 prepare 方法。
+
+            Args:
+                self: 当前测试类实例。
+            """
             return SimpleNamespace(ok=True, provider="fake", detail="", model="fake")
 
         def unload_all_local(self):
+            """实现测试替身的 unload_all_local 方法。
+
+            Args:
+                self: 当前测试类实例。
+            """
             pass
 
     canned_calls = []
 
     def fake_greeting(cfg, profile, ai_client, payload, logger=None):
+        """提供 fake_greeting 辅助逻辑。
+
+        Args:
+            cfg: 已加载的应用配置。
+            profile: 用于匹配与提示词生成的候选人简历。
+            ai_client: 被测 AI 客户端。
+            payload: 请求或事件携带的数据。
+            logger: 日志记录器。
+        """
         canned_calls.append(payload["job"]["id"])
         return {
             "ok": True, "error": "", "job_id": payload["job"]["id"],
@@ -890,6 +1159,11 @@ def test_cache_hit_still_writes_a_flow_row(tmp_path, monkeypatch):
     }
 
     def post(endpoint: str) -> dict:
+        """提供 post 辅助逻辑。
+
+        Args:
+            endpoint: 本地服务端点。
+        """
         data = json.dumps(payload).encode("utf-8")
         req = urllib.request.Request(
             f"http://127.0.0.1:{port}{endpoint}", data=data, headers={"Content-Type": "application/json"}
@@ -952,6 +1226,9 @@ def test_greeting_flow_row_keeps_the_tail_because_head_is_blind_there(profile):
     这条夹具的形状照 11-06 实测那条挑：正文 100+ 字、缺陷在尾巴上 ⇒ `greeting_head` 里看不到它。
     如果只加断言不加这一格，`greeting_head` 在场而缺陷照样漏网，流水会给出一个 0，
     而那个 0 说的是尺子不是数据。
+
+    Args:
+        profile: 用于匹配与提示词生成的候选人简历。
     """
     from jobbot.bridge import verdict_row
     from jobbot.greeting import tail_defect, validate_greeting
@@ -1015,6 +1292,9 @@ def test_flow_row_carries_the_rescued_rejection(profile):
 
     三档各挡一种谎：救回⇒有值；一次过⇒有键但为空（缺键会被读成"这代桥不认识这字段"）；
     最终回退⇒`reject_reason` 有值而 `retried_*` 不许把那份原因串过去。
+
+    Args:
+        profile: 用于匹配与提示词生成的候选人简历。
     """
     from jobbot.bridge import verdict_row
 
@@ -1042,6 +1322,9 @@ def test_fallback_records_the_rejected_text_and_reason(profile):
     这条的形状照 11-06 生产重跑那次造：模型写了一句不含任何档案技能的正文，
     校验判「未包含任何简历技能」⇒ 发出去的是模板，而**当时磁盘上看不到那一句写了什么**。
     正对照=必须能读出原因与原文头；负对照=模板那条不许把 reject 也写成有值。
+
+    Args:
+        profile: 用于匹配与提示词生成的候选人简历。
     """
     from jobbot.greeting import build_greeting
     from jobbot.matcher import score_job
@@ -1056,6 +1339,13 @@ def test_fallback_records_the_rejected_text_and_reason(profile):
         enabled = True
 
         def write_greeting(self, job, m):
+            """实现测试替身的 write_greeting 方法。
+
+            Args:
+                self: 当前测试类实例。
+                job: 被测职位数据。
+                m: 待处理的匹配或模拟对象。
+            """
             return "我是孙文昆，日语能力可支撑对日沟通需求。"
 
     g = build_greeting(NoSkillAI(), profile, target, match, 120, min_chars=cfg.ai.min_greeting_chars)
@@ -1067,6 +1357,13 @@ def test_fallback_records_the_rejected_text_and_reason(profile):
         enabled = True
 
         def write_greeting(self, job, m):
+            """实现测试替身的 write_greeting 方法。
+
+            Args:
+                self: 当前测试类实例。
+                job: 被测职位数据。
+                m: 待处理的匹配或模拟对象。
+            """
             return "我是孙文昆，负责 Java 后端开发，主导 Selenium 脚本维护平台，减少约 40% 工时。"
 
     ok = build_greeting(OkAI(), profile, target, match, 120, min_chars=cfg.ai.min_greeting_chars)
@@ -1079,6 +1376,13 @@ def test_fallback_records_the_rejected_text_and_reason(profile):
         enabled = False  # 与 ai.enabled=False 同形：压根没问模型，不算"回退"
 
         def write_greeting(self, job, m):
+            """实现测试替身的 write_greeting 方法。
+
+            Args:
+                self: 当前测试类实例。
+                job: 被测职位数据。
+                m: 待处理的匹配或模拟对象。
+            """
             return None
 
     off = build_greeting(OffAI(), profile, target, match, 120)
@@ -1087,13 +1391,19 @@ def test_fallback_records_the_rejected_text_and_reason(profile):
 
 
 def _tail_cfg():
+    """提供 _tail_cfg 辅助逻辑。"""
     from jobbot.config import load_config
 
     return load_config()
 
 
 def test_mark_sent_backfills_score_from_verdicts_when_extension_omits_it(cfg, tmp_path):
-    """11-11 起日报「分数」列全 0：扩展发 `/mark_sent` 不带 score。桥侧从流水倒找同一 job_id 补上。"""
+    """11-11 起日报「分数」列全 0：扩展发 `/mark_sent` 不带 score。桥侧从流水倒找同一 job_id 补上。
+
+    Args:
+        cfg: 已加载的应用配置。
+        tmp_path: pytest 提供的临时目录路径。
+    """
     import dataclasses
     import sqlite3
 
@@ -1120,7 +1430,12 @@ def test_mark_sent_backfills_score_from_verdicts_when_extension_omits_it(cfg, tm
 
 
 def test_mark_sent_prefers_payload_score_over_verdicts(cfg, tmp_path):
-    """负对照：扩展真带了分数时以它为准，流水补不覆盖。"""
+    """负对照：扩展真带了分数时以它为准，流水补不覆盖。
+
+    Args:
+        cfg: 已加载的应用配置。
+        tmp_path: pytest 提供的临时目录路径。
+    """
     import dataclasses
     import sqlite3
 
@@ -1162,7 +1477,11 @@ def test_card_scan_distinguishes_polluted_from_clean():
 
 
 def test_flow_row_carries_the_desc_shape_fields(tmp_cfg):
-    """score 行也要带得上三格：否则事后只能翻快照帧才知道"这一岗的正文混过列表卡"。"""
+    """score 行也要带得上三格：否则事后只能翻快照帧才知道"这一岗的正文混过列表卡"。
+
+    Args:
+        tmp_cfg: 临时项目加载出的应用配置。
+    """
     from jobbot.bridge import verdict_row
 
     载荷正文 = ("职位描述 Java 后端 三年经验 负责订单与结算服务 "
@@ -1191,7 +1510,11 @@ def _脏正文():
 
 
 def test_clean_description_keeps_only_this_job(tmp_path):
-    """甲′：第一枚列表卡（且出现在 120 字之后）之后的内容在**入口**就丢掉，四路吃同一份干净文本。"""
+    """甲′：第一枚列表卡（且出现在 120 字之后）之后的内容在**入口**就丢掉，四路吃同一份干净文本。
+
+    Args:
+        tmp_path: pytest 提供的临时目录路径。
+    """
     from jobbot.bridge import card_scan, clean_description, job_from_payload
 
     脏, 干净 = _脏正文()
@@ -1264,6 +1587,10 @@ def test_greeting_row_score_is_the_merged_one(tmp_path, monkeypatch):
 
     现场凭据（11-18 三场 7 枚）：台账写 80/92/76/96…、闸用的是 77/76/69/83…，差 −8～+16 两侧都有
     ⇒ 报表上的数字与"为什么发/没发"不是同一枚。这格把两侧钉死：两枚都在，但谁是决策数写清。
+
+    Args:
+        tmp_path: pytest 提供的临时目录路径。
+        monkeypatch: pytest 提供的环境、属性和模块替换夹具。
     """
     from jobbot.bridge import _merged_score_for, verdict_row
 
@@ -1280,5 +1607,10 @@ def test_greeting_row_score_is_the_merged_one(tmp_path, monkeypatch):
 
 
 def _cfg(tmp_path):
+    """提供 _cfg 辅助逻辑。
+
+    Args:
+        tmp_path: pytest 提供的临时目录路径。
+    """
     from jobbot.config import load_config
     return load_config()

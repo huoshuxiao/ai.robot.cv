@@ -1,3 +1,5 @@
+"""验证 51job 解析、适配器、登录 Cookie、计划链接与扩展注册。"""
+
 from __future__ import annotations
 
 import json
@@ -41,6 +43,11 @@ DETAIL_HTML = """
 
 
 def test_51job_card_and_detail_parse(cfg):
+    """验证 51job card and detail parse 的预期行为。
+
+    Args:
+        cfg: 已加载的应用配置。
+    """
     selectors = {"search": {
         "card": ".joblist-item", "sensors": "[sensorsdata]", "title": ".jname",
         "company": ".cname", "salary": ".sal", "area": ".area", "tags": ".tags .tag",
@@ -60,6 +67,12 @@ def test_51job_card_and_detail_parse(cfg):
 
 
 def test_51job_adapter_factory_does_not_start_browser(cfg, profile):
+    """验证 51job adapter factory does not start browser 的预期行为。
+
+    Args:
+        cfg: 已加载的应用配置。
+        profile: 用于匹配与提示词生成的候选人简历。
+    """
     adapter = _make_adapter(cfg, profile, "51job", headless=True)
     assert isinstance(adapter, Job51Adapter)
     assert adapter.platform.name == "51job"
@@ -67,6 +80,12 @@ def test_51job_adapter_factory_does_not_start_browser(cfg, profile):
 
 
 def test_51job_login_cookie_uses_configured_host(tmp_path, cfg):
+    """验证 51job login cookie uses configured host 的预期行为。
+
+    Args:
+        tmp_path: pytest 提供的临时目录路径。
+        cfg: 已加载的应用配置。
+    """
     profile_dir = tmp_path / "profile"
     db = profile_dir / "Default" / "Network" / "Cookies"
     db.parent.mkdir(parents=True)
@@ -81,6 +100,13 @@ def test_51job_login_cookie_uses_configured_host(tmp_path, cfg):
 
 
 def test_simulate_51job_cli_uses_selected_platform(tmp_cfg, tmp_profile, capsys):
+    """验证 simulate 51job cli uses selected platform 的预期行为。
+
+    Args:
+        tmp_cfg: 临时项目加载出的应用配置。
+        tmp_profile: 临时项目加载出的候选人简历。
+        capsys: pytest 提供的标准输出与标准错误捕获夹具。
+    """
     fixture = tmp_cfg.root / "examples" / "51job_simulation_jobs.json"
     storage = Storage(tmp_cfg.storage.db)
     before = storage.status_counts("51job")
@@ -108,6 +134,12 @@ def test_simulate_51job_cli_uses_selected_platform(tmp_cfg, tmp_profile, capsys)
 
 
 def test_51job_plan_url_uses_new_search_template(tmp_cfg, capsys):
+    """验证 51job plan url uses new search template 的预期行为。
+
+    Args:
+        tmp_cfg: 临时项目加载出的应用配置。
+        capsys: pytest 提供的标准输出与标准错误捕获夹具。
+    """
     code = main([
         "--config", str(tmp_cfg.path), "plan-url", "--platform", "51job",
         "--run", "job51-url", "--port", "9876",
@@ -121,6 +153,7 @@ def test_51job_plan_url_uses_new_search_template(tmp_cfg, capsys):
 
 
 def test_51job_auto_send_url_binds_job_id():
+    """验证 51job auto send url binds job id 的预期行为。"""
     url = auto_send_url([{
         "passed": True,
         "job": {
@@ -132,6 +165,11 @@ def test_51job_auto_send_url_binds_job_id():
 
 
 def test_51job_detail_delay_is_configured_random_interval(root):
+    """验证 51job detail delay is configured random interval 的预期行为。
+
+    Args:
+        root: 仓库根目录或测试指定的根路径。
+    """
     import shutil
     import subprocess
 
@@ -156,6 +194,11 @@ def test_51job_detail_delay_is_configured_random_interval(root):
 
 
 def test_51job_extension_registered(root):
+    """验证 51job extension registered 的预期行为。
+
+    Args:
+        root: 仓库根目录或测试指定的根路径。
+    """
     manifest = json.loads((root / "extension" / "manifest.json").read_text(encoding="utf-8"))
     content = (root / "extension" / "content.js").read_text(encoding="utf-8")
     background = (root / "extension" / "background.js").read_text(encoding="utf-8")

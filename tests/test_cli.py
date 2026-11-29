@@ -1,3 +1,5 @@
+"""验证命令行运行、发送、报告、AI 配置与计划参数等流程。"""
+
 from __future__ import annotations
 
 import json
@@ -7,12 +9,24 @@ from jobbot.storage import Storage
 
 
 def run_cli(capsys, *args):
+    """提供 run_cli 辅助逻辑。
+
+    Args:
+        capsys: pytest 提供的标准输出与标准错误捕获夹具。
+        *args: 可变位置参数。
+    """
     code = main(list(args))
     captured = capsys.readouterr()
     return code, captured.out, captured.err
 
 
 def test_demo_runs_offline_end_to_end(tmp_cfg, capsys):
+    """验证 demo runs offline end to end 的预期行为。
+
+    Args:
+        tmp_cfg: 临时项目加载出的应用配置。
+        capsys: pytest 提供的标准输出与标准错误捕获夹具。
+    """
     code, out, err = run_cli(capsys, "--config", str(tmp_cfg.path), "demo")
     assert code == 0, err
     assert "离线演示" in out
@@ -28,6 +42,12 @@ def test_demo_runs_offline_end_to_end(tmp_cfg, capsys):
 
 
 def test_run_without_yes_only_plans(tmp_cfg, capsys):
+    """验证 run without yes only plans 的预期行为。
+
+    Args:
+        tmp_cfg: 临时项目加载出的应用配置。
+        capsys: pytest 提供的标准输出与标准错误捕获夹具。
+    """
     fixture = str(tmp_cfg.root / "examples" / "sample_jobs.json")
     code, out, err = run_cli(
         capsys, "--config", str(tmp_cfg.path), "run", "--fixture", fixture, "--limit", "2"
@@ -40,6 +60,12 @@ def test_run_without_yes_only_plans(tmp_cfg, capsys):
 
 
 def test_run_with_yes_sends_to_fixture(tmp_cfg, capsys):
+    """验证 run with yes sends to fixture 的预期行为。
+
+    Args:
+        tmp_cfg: 临时项目加载出的应用配置。
+        capsys: pytest 提供的标准输出与标准错误捕获夹具。
+    """
     fixture = str(tmp_cfg.root / "examples" / "sample_jobs.json")
     code, out, err = run_cli(
         capsys,
@@ -64,6 +90,12 @@ def test_run_with_yes_sends_to_fixture(tmp_cfg, capsys):
 
 
 def test_apply_requires_yes_in_non_interactive_mode(tmp_cfg, capsys):
+    """验证 apply requires yes in non interactive mode 的预期行为。
+
+    Args:
+        tmp_cfg: 临时项目加载出的应用配置。
+        capsys: pytest 提供的标准输出与标准错误捕获夹具。
+    """
     fixture = str(tmp_cfg.root / "examples" / "sample_jobs.json")
     code, _, err = run_cli(
         capsys, "--config", str(tmp_cfg.path), "run", "--fixture", fixture, "--limit", "1"
@@ -76,6 +108,12 @@ def test_apply_requires_yes_in_non_interactive_mode(tmp_cfg, capsys):
 
 
 def test_report_after_apply(tmp_cfg, capsys):
+    """验证 report after apply 的预期行为。
+
+    Args:
+        tmp_cfg: 临时项目加载出的应用配置。
+        capsys: pytest 提供的标准输出与标准错误捕获夹具。
+    """
     fixture = str(tmp_cfg.root / "examples" / "sample_jobs.json")
     code, _, err = run_cli(
         capsys,
@@ -102,13 +140,23 @@ def test_report_after_apply(tmp_cfg, capsys):
 
 
 def test_reports_dir_is_sibling_of_data(tmp_cfg):
-    """报告从 `data/reports/` 挪到与 `data/` 同级的 `reports/`——这一格钉住位置，别再漂回去。"""
+    """报告从 `data/reports/` 挪到与 `data/` 同级的 `reports/`——这一格钉住位置，别再漂回去。
+
+    Args:
+        tmp_cfg: 临时项目加载出的应用配置。
+    """
     assert tmp_cfg.storage.reports_dir == tmp_cfg.root / "reports"
     assert tmp_cfg.storage.reports_dir.parent == tmp_cfg.root
     assert tmp_cfg.storage.db.parent == tmp_cfg.root / "data"
 
 
 def test_doctor_prints_config(tmp_cfg, capsys):
+    """验证 doctor prints config 的预期行为。
+
+    Args:
+        tmp_cfg: 临时项目加载出的应用配置。
+        capsys: pytest 提供的标准输出与标准错误捕获夹具。
+    """
     code, out, err = run_cli(capsys, "--config", str(tmp_cfg.path), "doctor")
     assert code in (0, 2), err
     assert "孙文昆" in out
@@ -117,19 +165,37 @@ def test_doctor_prints_config(tmp_cfg, capsys):
 
 
 def test_ai_switch_off(tmp_cfg, capsys):
+    """验证 ai switch off 的预期行为。
+
+    Args:
+        tmp_cfg: 临时项目加载出的应用配置。
+        capsys: pytest 提供的标准输出与标准错误捕获夹具。
+    """
     code, out, err = run_cli(capsys, "--config", str(tmp_cfg.path), "--ai", "off", "doctor")
     assert code in (0, 2), err
     assert "AI：已关闭" in out
 
 
 def test_ai_switch_local_enables_provider(tmp_cfg, capsys):
+    """验证 ai switch local enables provider 的预期行为。
+
+    Args:
+        tmp_cfg: 临时项目加载出的应用配置。
+        capsys: pytest 提供的标准输出与标准错误捕获夹具。
+    """
     code, out, err = run_cli(capsys, "--config", str(tmp_cfg.path), "--ai", "local", "doctor")
     assert code in (0, 2), err
     assert "选择：local" in out
 
 
 def test_ai_switch_online_enables_disabled_provider(tmp_cfg, mutate_cfg, capsys):
-    """生效配置里 online 已整段注释；机制要能读回它——临时把这段贴回临时配置再试 --ai online。"""
+    """生效配置里 online 已整段注释；机制要能读回它——临时把这段贴回临时配置再试 --ai online。
+
+    Args:
+        tmp_cfg: 临时项目加载出的应用配置。
+        mutate_cfg: 修改临时配置并返回重新加载结果的函数。
+        capsys: pytest 提供的标准输出与标准错误捕获夹具。
+    """
     mutate_cfg(
         lambda d: d["ai"]["providers"].__setitem__(
             "online",
@@ -150,19 +216,36 @@ def test_ai_switch_online_enables_disabled_provider(tmp_cfg, mutate_cfg, capsys)
 
 
 def test_ai_switch_provider_not_in_shipped_config(tmp_cfg, capsys):
-    """第二十二批之后生效配置只剩 local：--ai online 报「未知」，不会静默回落到别的模型。"""
+    """第二十二批之后生效配置只剩 local：--ai online 报「未知」，不会静默回落到别的模型。
+
+    Args:
+        tmp_cfg: 临时项目加载出的应用配置。
+        capsys: pytest 提供的标准输出与标准错误捕获夹具。
+    """
     code, _, err = run_cli(capsys, "--config", str(tmp_cfg.path), "--ai", "online", "doctor")
     assert code == 2
     assert "未知 AI provider" in err
 
 
 def test_ai_switch_unknown_provider(tmp_cfg, capsys):
+    """验证 ai switch unknown provider 的预期行为。
+
+    Args:
+        tmp_cfg: 临时项目加载出的应用配置。
+        capsys: pytest 提供的标准输出与标准错误捕获夹具。
+    """
     code, _, err = run_cli(capsys, "--config", str(tmp_cfg.path), "--ai", "nope", "doctor")
     assert code == 2
     assert "未知 AI provider" in err
 
 
 def test_simulate_does_not_write_ledger(tmp_cfg, capsys):
+    """验证 simulate does not write ledger 的预期行为。
+
+    Args:
+        tmp_cfg: 临时项目加载出的应用配置。
+        capsys: pytest 提供的标准输出与标准错误捕获夹具。
+    """
     code, out, err = run_cli(capsys, "--config", str(tmp_cfg.path), "simulate", "--limit", "2")
     assert code == 0, err
     assert "模拟测试（不发送）" in out
@@ -172,6 +255,12 @@ def test_simulate_does_not_write_ledger(tmp_cfg, capsys):
 
 
 def test_simulate_prints_each_weakness_risk(tmp_cfg, capsys):
+    """验证 simulate prints each weakness risk 的预期行为。
+
+    Args:
+        tmp_cfg: 临时项目加载出的应用配置。
+        capsys: pytest 提供的标准输出与标准错误捕获夹具。
+    """
     fixture = str(tmp_cfg.root / "examples" / "weakness_jobs.json")
     code, out, err = run_cli(
         capsys, "--config", str(tmp_cfg.path), "simulate", "--fixture", fixture, "--limit", "3"
@@ -183,7 +272,11 @@ def test_simulate_prints_each_weakness_risk(tmp_cfg, capsys):
 
 
 def _plan_hash_params(url: str) -> dict[str, str]:
-    """按扩展 init() 的口径解析 hash：#jobbot_auto=…&… 用 URLSearchParams 等价方式拆。"""
+    """按扩展 init() 的口径解析 hash：#jobbot_auto=…&… 用 URLSearchParams 等价方式拆。
+
+    Args:
+        url: 请求目标 URL。
+    """
     from urllib.parse import parse_qs, unquote
 
     hash_part = url.split("#", 1)[1]
@@ -192,6 +285,12 @@ def _plan_hash_params(url: str) -> dict[str, str]:
 
 
 def test_plan_url_carries_every_config_value(tmp_cfg, capsys):
+    """验证 plan url carries every config value 的预期行为。
+
+    Args:
+        tmp_cfg: 临时项目加载出的应用配置。
+        capsys: pytest 提供的标准输出与标准错误捕获夹具。
+    """
     code, out, err = run_cli(
         capsys, "--config", str(tmp_cfg.path), "plan-url", "--run", "vtestrun"
     )
@@ -225,6 +324,12 @@ def test_plan_url_carries_every_config_value(tmp_cfg, capsys):
 
 
 def test_plan_url_overrides_and_limit(tmp_cfg, capsys):
+    """验证 plan url overrides and limit 的预期行为。
+
+    Args:
+        tmp_cfg: 临时项目加载出的应用配置。
+        capsys: pytest 提供的标准输出与标准错误捕获夹具。
+    """
     code, out, err = run_cli(
         capsys, "--config", str(tmp_cfg.path), "plan-url", "--run", "v1", "--limit", "1",
         "--port", "9876"
@@ -237,6 +342,12 @@ def test_plan_url_overrides_and_limit(tmp_cfg, capsys):
 
 
 def test_plan_url_default_run_is_unique_and_encoded(tmp_cfg, capsys):
+    """验证 plan url default run is unique and encoded 的预期行为。
+
+    Args:
+        tmp_cfg: 临时项目加载出的应用配置。
+        capsys: pytest 提供的标准输出与标准错误捕获夹具。
+    """
     code, out, err = run_cli(capsys, "--config", str(tmp_cfg.path), "plan-url")
     assert code == 0, err
     url = out.strip().splitlines()[-1]
@@ -248,6 +359,12 @@ def test_plan_url_default_run_is_unique_and_encoded(tmp_cfg, capsys):
 
 
 def test_plan_url_explain_names_the_config_source(tmp_cfg, capsys):
+    """验证 plan url explain names the config source 的预期行为。
+
+    Args:
+        tmp_cfg: 临时项目加载出的应用配置。
+        capsys: pytest 提供的标准输出与标准错误捕获夹具。
+    """
     code, out, err = run_cli(capsys, "--config", str(tmp_cfg.path), "plan-url", "--explain")
     assert code == 0, err
     for token in (

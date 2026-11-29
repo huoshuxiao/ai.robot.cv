@@ -20,12 +20,25 @@ from jobbot.storage import Storage
 
 
 def _job(job_id: str, company: str, area: str, platform: str = "boss") -> Job:
+    """提供 _job 辅助逻辑。
+
+    Args:
+        job_id: 职位唯一标识。
+        company: 公司名称。
+        area: 地区或区域名称。
+        platform: 招聘平台名称或平台句柄。
+    """
     return Job(platform=platform, job_id=job_id, title="Java后端开发", company=company,
                salary="20-30K", location=area, url=f"https://www.zhipin.com/job_detail/{job_id}.html")
 
 
 def _seed(tmp_cfg, rows: list[tuple[str, str, str]]) -> Storage:
-    """rows = [(平台, 公司, 地区)]；写进去的就是当天台账，`地区=''` 表示扩展没传地区。"""
+    """rows = [(平台, 公司, 地区)]；写进去的就是当天台账，`地区=''` 表示扩展没传地区。
+
+    Args:
+        tmp_cfg: 临时项目加载出的应用配置。
+        rows: 待写入或统计的台账记录。
+    """
     storage = Storage(tmp_cfg.storage.db)
     for platform, company, area in rows:
         job = _job(f"{platform}-{company}", company, area or "大连", platform)
@@ -36,6 +49,11 @@ def _seed(tmp_cfg, rows: list[tuple[str, str, str]]) -> Storage:
 
 
 def test_daily_report_shows_area_and_platform_columns(tmp_cfg):
+    """验证 daily report shows area and platform columns 的预期行为。
+
+    Args:
+        tmp_cfg: 临时项目加载出的应用配置。
+    """
     _seed(tmp_cfg, [("boss", "大连某某科技", "大连·甘井子区·七贤岭"),
                     ("boss", "北京某某集团", "北京·朝阳区·望京")])
     path, _counts = write_daily_report(Storage(tmp_cfg.storage.db), tmp_cfg.storage.reports_dir,
@@ -48,7 +66,11 @@ def test_daily_report_shows_area_and_platform_columns(tmp_cfg):
 
 
 def test_mark_sent_stores_payload_area_not_the_scoring_default(tmp_cfg):
-    """台账那格只认扩展真传上来的 `area`：`job_from_payload` 的「大连」兜底属于评分，不属于事实。"""
+    """台账那格只认扩展真传上来的 `area`：`job_from_payload` 的「大连」兜底属于评分，不属于事实。
+
+    Args:
+        tmp_cfg: 临时项目加载出的应用配置。
+    """
     没传 = {"job": {"id": "no-area-1", "title": "Java后端开发", "company": "上海某某信息"},
             "score": 72, "greeting": "您好，我是孙文昆。", "run": "run-x"}
     assert make_mark_sent(tmp_cfg, 没传, logger=None)["ok"] is True
@@ -65,7 +87,11 @@ def test_mark_sent_stores_payload_area_not_the_scoring_default(tmp_cfg):
 
 
 def test_unrecorded_area_reads_as_third_state(tmp_path):
-    """老库那 39 行迁移后 `area=''`：日报必须念「未记地区」，不许折成任何城市，也不许干脆没这列。"""
+    """老库那 39 行迁移后 `area=''`：日报必须念「未记地区」，不许折成任何城市，也不许干脆没这列。
+
+    Args:
+        tmp_path: pytest 提供的临时目录路径。
+    """
     db = tmp_path / "old.sqlite3"
     with closing(sqlite3.connect(str(db))) as conn:
         conn.execute("""
@@ -93,7 +119,11 @@ def test_unrecorded_area_reads_as_third_state(tmp_path):
 
 
 def test_refresh_covers_every_platform_and_is_byte_identical_when_rerun(tmp_cfg):
-    """一天的日报＝"全部"＋当天真出现过的每个平台；同一天再跑一次必须逐字节相同（一天多次一键脚本）。"""
+    """一天的日报＝"全部"＋当天真出现过的每个平台；同一天再跑一次必须逐字节相同（一天多次一键脚本）。
+
+    Args:
+        tmp_cfg: 临时项目加载出的应用配置。
+    """
     _seed(tmp_cfg, [("boss", "大连某某科技", "大连·甘井子区"),
                     ("liepin", "杭州某某网络", "杭州·滨江区")])
     wrote = refresh_daily_reports(Storage(tmp_cfg.storage.db), tmp_cfg.storage.reports_dir, date.today())
@@ -117,7 +147,13 @@ def test_refresh_covers_every_platform_and_is_byte_identical_when_rerun(tmp_cfg)
 
 
 def test_start_jobbot_report_step_survives_a_bad_db(tmp_path, monkeypatch, capsys):
-    """一键脚本收尾那步：库读不通只报一行并给出手动补的命令，绝不能把已经发完的外发腿判成失败。"""
+    """一键脚本收尾那步：库读不通只报一行并给出手动补的命令，绝不能把已经发完的外发腿判成失败。
+
+    Args:
+        tmp_path: pytest 提供的临时目录路径。
+        monkeypatch: pytest 提供的环境、属性和模块替换夹具。
+        capsys: pytest 提供的标准输出与标准错误捕获夹具。
+    """
     import importlib.util
     import sys
 
@@ -142,7 +178,12 @@ def test_start_jobbot_report_step_survives_a_bad_db(tmp_path, monkeypatch, capsy
 
 
 def test_backfill_area_from_flow_fills_only_empties(tmp_cfg, capsys):
-    """老行的地区只能由**流水里扩展传上来的原文**回推：只填空、不改已有值、空 area 不算证据。"""
+    """老行的地区只能由**流水里扩展传上来的原文**回推：只填空、不改已有值、空 area 不算证据。
+
+    Args:
+        tmp_cfg: 临时项目加载出的应用配置。
+        capsys: pytest 提供的标准输出与标准错误捕获夹具。
+    """
     from jobbot.cli import main
 
     storage = Storage(tmp_cfg.storage.db)
@@ -178,7 +219,13 @@ def test_backfill_area_from_flow_fills_only_empties(tmp_cfg, capsys):
 
 def test_failed_leg_still_refreshes_the_report(tmp_cfg, capsys, monkeypatch):
     """跑场没收官（超时/报错）也要刷日报：`/mark_sent` 是**当场**落账的，
-    没收官不等于没发出去 ⇒ 让日报停在上一场＝报出来的数比真发过的还少。退出码仍必须是 5。"""
+    没收官不等于没发出去 ⇒ 让日报停在上一场＝报出来的数比真发过的还少。退出码仍必须是 5。
+
+    Args:
+        tmp_cfg: 临时项目加载出的应用配置。
+        capsys: pytest 提供的标准输出与标准错误捕获夹具。
+        monkeypatch: pytest 提供的环境、属性和模块替换夹具。
+    """
     import importlib.util
     import sys
 
@@ -210,6 +257,13 @@ def test_failed_leg_still_refreshes_the_report(tmp_cfg, capsys, monkeypatch):
 
 
 def test_start_jobbot_runs_enabled_platforms_in_parallel(monkeypatch, tmp_path, capsys):
+    """验证 start jobbot runs enabled platforms in parallel 的预期行为。
+
+    Args:
+        monkeypatch: pytest 提供的环境、属性和模块替换夹具。
+        tmp_path: pytest 提供的临时目录路径。
+        capsys: pytest 提供的标准输出与标准错误捕获夹具。
+    """
     from types import SimpleNamespace
 
     import start_jobbot
@@ -228,9 +282,20 @@ def test_start_jobbot_runs_enabled_platforms_in_parallel(monkeypatch, tmp_path, 
 
     class FakeConfig:
         def enabled_platforms(self):
+            """实现测试替身的 enabled_platforms 方法。
+
+            Args:
+                self: 当前测试类实例。
+            """
             return ["boss", "zhaopin"]
 
         def platform(self, name=None):
+            """实现测试替身的 platform 方法。
+
+            Args:
+                self: 当前测试类实例。
+                name: 对象名称或平台名称。
+            """
             return platforms[name or "boss"]
 
     calls = []
@@ -239,6 +304,13 @@ def test_start_jobbot_runs_enabled_platforms_in_parallel(monkeypatch, tmp_path, 
     monkeypatch.setattr(start_jobbot, "start_bridge", lambda port, config_path: calls.append(("bridge", port)))
 
     def fake_parallel(cfg, names, args):
+        """提供 fake_parallel 辅助逻辑。
+
+        Args:
+            cfg: 已加载的应用配置。
+            names: 对象名称集合。
+            args: 可变位置参数。
+        """
         calls.append(("parallel", tuple(names), args.port))
         return [
             {"platform": name, "code": 0, "run_id": f"{name}-run", "wal": str(tmp_path / name / "state.log"),
@@ -250,6 +322,12 @@ def test_start_jobbot_runs_enabled_platforms_in_parallel(monkeypatch, tmp_path, 
     audit_calls = []
 
     def fake_audit(args, **kwargs):
+        """提供 fake_audit 辅助逻辑。
+
+        Args:
+            args: 可变位置参数。
+            **kwargs: 可变关键字参数。
+        """
         audit_calls.append(args)
         return SimpleNamespace(returncode=0, stdout="")
 
@@ -278,6 +356,7 @@ def test_start_jobbot_runs_enabled_platforms_in_parallel(monkeypatch, tmp_path, 
 
 
 def test_selected_platform_names_supports_subset_and_rejects_disabled():
+    """验证 selected platform names supports subset and rejects disabled 的预期行为。"""
     from types import SimpleNamespace
 
     import start_jobbot
@@ -298,6 +377,13 @@ def test_selected_platform_names_supports_subset_and_rejects_disabled():
 
 
 def test_parallel_failure_is_not_hidden(monkeypatch, tmp_path, capsys):
+    """验证 parallel failure is not hidden 的预期行为。
+
+    Args:
+        monkeypatch: pytest 提供的环境、属性和模块替换夹具。
+        tmp_path: pytest 提供的临时目录路径。
+        capsys: pytest 提供的标准输出与标准错误捕获夹具。
+    """
     from types import SimpleNamespace
 
     import start_jobbot
@@ -331,6 +417,12 @@ def test_parallel_failure_is_not_hidden(monkeypatch, tmp_path, capsys):
 
 
 def test_platform_worker_uses_its_own_profile_storage(monkeypatch, tmp_path):
+    """验证 platform worker uses its own profile storage 的预期行为。
+
+    Args:
+        monkeypatch: pytest 提供的环境、属性和模块替换夹具。
+        tmp_path: pytest 提供的临时目录路径。
+    """
     from types import SimpleNamespace
 
     import start_jobbot
@@ -370,6 +462,11 @@ def test_platform_worker_uses_its_own_profile_storage(monkeypatch, tmp_path):
 
 
 def test_wait_run_ignores_stale_error_after_reload(monkeypatch):
+    """验证 wait run ignores stale error after reload 的预期行为。
+
+    Args:
+        monkeypatch: pytest 提供的环境、属性和模块替换夹具。
+    """
     import start_jobbot
 
     states = iter([
@@ -384,6 +481,11 @@ def test_wait_run_ignores_stale_error_after_reload(monkeypatch):
 
 
 def test_use_extension_storage_selects_current_profile(tmp_path):
+    """验证 use extension storage selects current profile 的预期行为。
+
+    Args:
+        tmp_path: pytest 提供的临时目录路径。
+    """
     import start_jobbot
 
     log = tmp_path / "Default" / "Local Extension Settings" / "extension-id" / "000003.log"
@@ -394,6 +496,12 @@ def test_use_extension_storage_selects_current_profile(tmp_path):
 
 
 def test_open_plan_browser_never_opens_blank_tab(monkeypatch, tmp_path):
+    """验证 open plan browser never opens blank tab 的预期行为。
+
+    Args:
+        monkeypatch: pytest 提供的环境、属性和模块替换夹具。
+        tmp_path: pytest 提供的临时目录路径。
+    """
     import start_jobbot
 
     calls = []
@@ -404,21 +512,47 @@ def test_open_plan_browser_never_opens_blank_tab(monkeypatch, tmp_path):
 
 
 def test_stop_owned_processes_terminates_and_waits(monkeypatch):
+    """验证 stop owned processes terminates and waits 的预期行为。
+
+    Args:
+        monkeypatch: pytest 提供的环境、属性和模块替换夹具。
+    """
     import start_jobbot
 
     class FakeProcess:
         def __init__(self):
+            """初始化测试替身或辅助对象。
+
+            Args:
+                self: 当前测试类实例。
+            """
             self.terminated = False
             self.killed = False
             self.waited = False
 
         def poll(self):
+            """实现测试替身的 poll 方法。
+
+            Args:
+                self: 当前测试类实例。
+            """
             return None
 
         def terminate(self):
+            """实现测试替身的 terminate 方法。
+
+            Args:
+                self: 当前测试类实例。
+            """
             self.terminated = True
 
         def wait(self, timeout):
+            """实现测试替身的 wait 方法。
+
+            Args:
+                self: 当前测试类实例。
+                timeout: 请求或等待的超时秒数。
+            """
             self.waited = True
 
     proc = FakeProcess()
@@ -428,28 +562,59 @@ def test_stop_owned_processes_terminates_and_waits(monkeypatch):
 
 
 def test_stop_owned_processes_kills_after_timeout(monkeypatch):
+    """验证 stop owned processes kills after timeout 的预期行为。
+
+    Args:
+        monkeypatch: pytest 提供的环境、属性和模块替换夹具。
+    """
     import subprocess
 
     import start_jobbot
 
     class FakeProcess:
         def __init__(self):
+            """初始化测试替身或辅助对象。
+
+            Args:
+                self: 当前测试类实例。
+            """
             self.terminated = False
             self.killed = False
             self.waits = 0
 
         def poll(self):
+            """实现测试替身的 poll 方法。
+
+            Args:
+                self: 当前测试类实例。
+            """
             return None
 
         def terminate(self):
+            """实现测试替身的 terminate 方法。
+
+            Args:
+                self: 当前测试类实例。
+            """
             self.terminated = True
 
         def wait(self, timeout):
+            """实现测试替身的 wait 方法。
+
+            Args:
+                self: 当前测试类实例。
+                timeout: 请求或等待的超时秒数。
+            """
             self.waits += 1
             if self.waits == 1:
                 raise subprocess.TimeoutExpired("fake", timeout)
 
         def kill(self):
+            """实现测试替身的 kill 方法。
+
+            Args:
+                self: 当前测试类实例。
+            """
             self.killed = True
 
     proc = FakeProcess()
@@ -459,18 +624,39 @@ def test_stop_owned_processes_kills_after_timeout(monkeypatch):
 
 
 def test_main_stops_owned_processes_on_return(monkeypatch):
+    """验证 main stops owned processes on return 的预期行为。
+
+    Args:
+        monkeypatch: pytest 提供的环境、属性和模块替换夹具。
+    """
     import start_jobbot
 
     class FakeProcess:
         terminated = False
 
         def poll(self):
+            """实现测试替身的 poll 方法。
+
+            Args:
+                self: 当前测试类实例。
+            """
             return None
 
         def terminate(self):
+            """实现测试替身的 terminate 方法。
+
+            Args:
+                self: 当前测试类实例。
+            """
             self.terminated = True
 
         def wait(self, timeout):
+            """实现测试替身的 wait 方法。
+
+            Args:
+                self: 当前测试类实例。
+                timeout: 请求或等待的超时秒数。
+            """
             return 0
 
     proc = FakeProcess()
@@ -481,6 +667,12 @@ def test_main_stops_owned_processes_on_return(monkeypatch):
 
 
 def test_start_bridge_passes_custom_config(monkeypatch, tmp_path):
+    """验证 start bridge passes custom config 的预期行为。
+
+    Args:
+        monkeypatch: pytest 提供的环境、属性和模块替换夹具。
+        tmp_path: pytest 提供的临时目录路径。
+    """
     import start_jobbot
 
     calls = []
@@ -490,6 +682,12 @@ def test_start_bridge_passes_custom_config(monkeypatch, tmp_path):
     monkeypatch.setattr(start_jobbot.time, "strftime", lambda fmt: "stamp")
 
     def fake_popen(args, **kwargs):
+        """提供 fake_popen 辅助逻辑。
+
+        Args:
+            args: 可变位置参数。
+            **kwargs: 可变关键字参数。
+        """
         calls.append((args, kwargs))
         return object()
 
@@ -505,9 +703,21 @@ def test_start_bridge_passes_custom_config(monkeypatch, tmp_path):
 
 
 def test_start_watchdog_reuses_process_used_by_other_runner(monkeypatch, tmp_path):
+    """验证 start watchdog reuses process used by other runner 的预期行为。
+
+    Args:
+        monkeypatch: pytest 提供的环境、属性和模块替换夹具。
+        tmp_path: pytest 提供的临时目录路径。
+    """
     import start_jobbot
 
     def forbidden(*args, **kwargs):
+        """提供 forbidden 辅助逻辑。
+
+        Args:
+            *args: 可变位置参数。
+            **kwargs: 可变关键字参数。
+        """
         raise AssertionError("不该操作并发看门狗")
 
     monkeypatch.setattr(start_jobbot, "watchdog_pids", lambda: [111])
@@ -518,6 +728,12 @@ def test_start_watchdog_reuses_process_used_by_other_runner(monkeypatch, tmp_pat
 
 
 def test_start_watchdog_cleans_stale_process_without_other_runner(monkeypatch, tmp_path):
+    """验证 start watchdog cleans stale process without other runner 的预期行为。
+
+    Args:
+        monkeypatch: pytest 提供的环境、属性和模块替换夹具。
+        tmp_path: pytest 提供的临时目录路径。
+    """
     import start_jobbot
 
     calls = []
@@ -534,6 +750,12 @@ def test_start_watchdog_cleans_stale_process_without_other_runner(monkeypatch, t
 
 
 def test_start_watchdog_writes_log_under_logs(monkeypatch, tmp_path):
+    """验证 start watchdog writes log under logs 的预期行为。
+
+    Args:
+        monkeypatch: pytest 提供的环境、属性和模块替换夹具。
+        tmp_path: pytest 提供的临时目录路径。
+    """
     import start_jobbot
 
     proc = object()
@@ -550,6 +772,12 @@ def test_start_watchdog_writes_log_under_logs(monkeypatch, tmp_path):
 
 
 def test_start_jobbot_report_step_prints_each_file(tmp_cfg, capsys):
+    """验证 start jobbot report step prints each file 的预期行为。
+
+    Args:
+        tmp_cfg: 临时项目加载出的应用配置。
+        capsys: pytest 提供的标准输出与标准错误捕获夹具。
+    """
     import importlib.util
     import sys
 
@@ -567,7 +795,11 @@ def test_start_jobbot_report_step_prints_each_file(tmp_cfg, capsys):
 
 
 def _shift_to_yesterday(tmp_cfg) -> date:
-    """把刚种下的那条台账整体挪到**昨天**（跨零点那场的真形状：行属于昨天，收尾时刻是今天）。"""
+    """把刚种下的那条台账整体挪到**昨天**（跨零点那场的真形状：行属于昨天，收尾时刻是今天）。
+
+    Args:
+        tmp_cfg: 临时项目加载出的应用配置。
+    """
     from datetime import timedelta
 
     昨天 = date.today() - timedelta(days=1)
@@ -579,6 +811,11 @@ def _shift_to_yesterday(tmp_cfg) -> date:
 
 
 def _load_start_jobbot(别名: str):
+    """提供 _load_start_jobbot 辅助逻辑。
+
+    Args:
+        别名: 测试输入参数 别名。
+    """
     import importlib.util
     import sys
 
@@ -592,7 +829,12 @@ def _load_start_jobbot(别名: str):
 
 def test_refresh_report_covers_the_day_the_run_started(tmp_cfg, capsys):
     """11-18 00:13 实测到的那格：跑了一夜的场在 00:13 收腿，日报只刷 `date.today()` ⇒
-    今天落一份「当天无记录」空壳，昨天那份还停在上午 10:50——夜里筛中/发出去的岗一条都不在里面。"""
+    今天落一份「当天无记录」空壳，昨天那份还停在上午 10:50——夜里筛中/发出去的岗一条都不在里面。
+
+    Args:
+        tmp_cfg: 临时项目加载出的应用配置。
+        capsys: pytest 提供的标准输出与标准错误捕获夹具。
+    """
     mod = _load_start_jobbot("start_jobbot_cross")
     _seed(tmp_cfg, [("boss", "大连某某科技", "大连·甘井子区")])
     昨天 = _shift_to_yesterday(tmp_cfg)
@@ -610,7 +852,12 @@ def test_refresh_report_covers_the_day_the_run_started(tmp_cfg, capsys):
 
 
 def test_refresh_report_without_start_day_only_refreshes_today(tmp_cfg, capsys):
-    """负对照：不传起场日＝只刷今天（证明上面那格是那个参数在起作用，不是恒刷两天）。"""
+    """负对照：不传起场日＝只刷今天（证明上面那格是那个参数在起作用，不是恒刷两天）。
+
+    Args:
+        tmp_cfg: 临时项目加载出的应用配置。
+        capsys: pytest 提供的标准输出与标准错误捕获夹具。
+    """
     mod = _load_start_jobbot("start_jobbot_neg")
     _seed(tmp_cfg, [("boss", "大连某某科技", "大连·甘井子区")])
     昨天 = _shift_to_yesterday(tmp_cfg)
@@ -648,6 +895,13 @@ def test_skip_category_buckets_real_reasons():
 
 
 def _写流水(路径, 天, 平台句=None):
+    """提供 _写流水 辅助逻辑。
+
+    Args:
+        路径: 测试输入参数 路径。
+        天: 测试输入参数 天。
+        平台句: 测试输入参数 平台句。
+    """
     import json
 
     rows = []
@@ -663,6 +917,11 @@ def _写流水(路径, 天, 平台句=None):
 
 
 def test_flow_breakdown_counts_day_and_states_source(tmp_path):
+    """验证 flow breakdown counts day and states source 的预期行为。
+
+    Args:
+        tmp_path: pytest 提供的临时目录路径。
+    """
     from datetime import date as D
 
     from jobbot.reporter import skip_breakdown_from_flow
@@ -681,7 +940,11 @@ def test_flow_breakdown_counts_day_and_states_source(tmp_path):
 
 
 def test_flow_breakdown_says_it_cannot_judge(tmp_path):
-    """流水不在＝「判不了」，不许折成"今天没拦下任何东西"（11-06 那类假绿：缺数据与零事件同读数）。"""
+    """流水不在＝「判不了」，不许折成"今天没拦下任何东西"（11-06 那类假绿：缺数据与零事件同读数）。
+
+    Args:
+        tmp_path: pytest 提供的临时目录路径。
+    """
     from datetime import date as D
 
     from jobbot.reporter import skip_breakdown_from_flow
@@ -694,6 +957,9 @@ def _跨零点流水(tmp_path):
     """造一场真的跨过零点的流水：窗内 2 条（昨天 23:58 ＋今天 00:05），窗外昨天还有 2 条（上一场）。
 
     句子逐字取自生产流水的形状（见 `今晚真句` 那条规矩），日期用 `date.today()` 推出来 ⇒ 不会过期。
+
+    Args:
+        tmp_path: pytest 提供的临时目录路径。
     """
     import json
     from datetime import date, datetime, timedelta
@@ -702,6 +968,12 @@ def _跨零点流水(tmp_path):
     昨 = 今 - timedelta(days=1)
 
     def 串(d, t):
+        """提供 串 辅助逻辑。
+
+        Args:
+            d: 待处理的数据对象。
+            t: 待处理的对象。
+        """
         return f"{d.isoformat()}T{t}+08:00"
     行们 = [
         {"stage": "score", "skipped": True, "time": 串(昨, "23:58:11"), "job_id": "a1",
@@ -721,7 +993,11 @@ def _跨零点流水(tmp_path):
 
 def test_flow_breakdown_window_is_not_day_scoped(tmp_path):
     """第 22 号（乙）：同一枚时刻窗，**问哪一天都拿到同一个总数**——旧口径按自然日切，
-    11-17 22:43→11-18 00:27 那一场被拆成 88｜60，今天那份里 44.8% 其实是昨天那场。"""
+    11-17 22:43→11-18 00:27 那一场被拆成 88｜60，今天那份里 44.8% 其实是昨天那场。
+
+    Args:
+        tmp_path: pytest 提供的临时目录路径。
+    """
     from datetime import datetime
 
     from jobbot.reporter import skip_breakdown_from_flow
@@ -747,7 +1023,12 @@ def test_flow_breakdown_window_is_not_day_scoped(tmp_path):
 
 def test_offday_report_points_instead_of_double_counting(tmp_cfg, tmp_path):
     """跨零点收尾的另一半：非起场日那份**只指路**——同一段拦下不许在两天的日报里各数一遍，
-    也不许干脆没有（那会变回"当天无记录"空壳）。"""
+    也不许干脆没有（那会变回"当天无记录"空壳）。
+
+    Args:
+        tmp_cfg: 临时项目加载出的应用配置。
+        tmp_path: pytest 提供的临时目录路径。
+    """
     from jobbot.reporter import write_daily_report
 
     流, 窗, 昨, 今 = _跨零点流水(tmp_path)
@@ -771,6 +1052,9 @@ def test_轮次序_numbers_by_first_seen_and_report_sorts_numerically(tmp_cfg):
     ① 编号按**每一场最早时刻**排 ⇒ 第 3 场是 R3，不是按公司名/插入顺序猜；
     ② `R10` 不许排到 `R2` 前面（字典序会把 R2 当最新 ⇒ 一天跑 10 场以上就读错）；
     ③ 没有 `run_id` 的行不许被折进任何一场 ⇒ 只能落 `R?`，那是"没记到"而不是"没发生"。
+
+    Args:
+        tmp_cfg: 临时项目加载出的应用配置。
     """
     from datetime import date as D
 
@@ -816,7 +1100,11 @@ def test_轮次序_numbers_by_first_seen_and_report_sorts_numerically(tmp_cfg):
 
 
 def test_daily_report_shows_the_bucket_line_only_in_the_all_copy(tmp_cfg):
-    """报告里那一段：「全部」那份要有，分平台那份**不许**有（流水不带平台字段，写进去＝假精确）。"""
+    """报告里那一段：「全部」那份要有，分平台那份**不许**有（流水不带平台字段，写进去＝假精确）。
+
+    Args:
+        tmp_cfg: 临时项目加载出的应用配置。
+    """
     from datetime import date as D
 
     from jobbot.reporter import write_daily_report

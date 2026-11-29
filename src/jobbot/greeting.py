@@ -1,3 +1,5 @@
+"""生成模板或 AI 招呼语，并执行事实、截断、矛盾和重问守卫。"""
+
 from __future__ import annotations
 
 import inspect
@@ -27,7 +29,12 @@ def _归一(串) -> str:
     第 24 号（#80）的真形状：用户把「AI 辅助编程」加进 `profile.yaml` 之后，带空格的档案词
     与不带空格的正文**互相看不见**——原句「看到贵司要做AI辅助编程，我没做过这块，但在 Cursor AI Agent
     上做过系统移行」照旧过闸（11-18 02:31 实测判矛盾=False）。这不是词表缺词，是比较器少了一步归一化。
-    """
+
+    Args:
+        串: 待归一化或处理的文本。
+
+    Returns:
+        去除空白并忽略大小写的字符串。"""
     return re.sub(r"\s+", "", str(串 or "")).casefold()
 
 
@@ -51,7 +58,12 @@ def tail_defect(text: str) -> str:
     而它在 120 窗口内，`validate_greeting` 的截断分支根本没进 ⇒ `校验过=True` 与「读得通」是两格）。
     这一格现在只进流水与尺子；要让它拦投递，得先裁"拦下之后走模板还是重问一次"。
     名单外的形状看不见 ⇒ 返回值只支持"至少这么多残"这种念法，不支持"一共几残"。
-    """
+
+    Args:
+        text: 待处理文本。
+
+    Returns:
+        可读的末句缺陷说明；没有识别到缺陷时返回空串。"""
     t = str(text or "").strip()
     if not t:
         return "空文本"
@@ -67,6 +79,14 @@ def tail_defect(text: str) -> str:
 
 
 def truncate_text(text: str, max_chars: int) -> str:
+    """在字数上限内优先按句、其次按子句截断文本并补句号。
+
+    Args:
+        text: 待处理文本。
+        max_chars: 招呼语允许的最大字符数。
+
+    Returns:
+        不超过 max_chars 的正文，超长时按边界收尾。"""
     if len(text) <= max_chars:
         return text
     window = text[:max_chars]
@@ -82,6 +102,20 @@ def truncate_text(text: str, max_chars: int) -> str:
 
 @dataclass
 class Greeting:
+    """保存招呼语正文、来源、截断、拒绝、重问和 AI 素材审计信息。
+
+    Attributes:
+        text: 招呼语正文。
+        source: 招呼语来源。
+        raw_chars: 模型原稿字符数。
+        truncated: 是否发生过截断。
+        reject_reason: 最终回退原因。
+        reject_head: 被拒原稿前 120 字。
+        retried_reason: 成功前一次拒绝原因。
+        retried_head: 成功前一次被拒原稿前 120 字。
+        self_negation: 切除含糊自我否定的处数。
+        ai_material: 正文点名的档案 AI 素材。
+        job_asks_ai: 岗位是否涉及 AI。"""
     text: str
     source: str
     # 模型原本写了多少字（0＝没问过模型）。有 `chars` 才知道一条 120 字的正文是**天生 120 字**，
@@ -112,6 +146,13 @@ class Greeting:
 
 
 def clean_greeting(text: str) -> str:
+    """压缩空白并剥离成对或不成对的外层引号。
+
+    Args:
+        text: 待处理文本。
+
+    Returns:
+        清理后的招呼语文本。"""
     text = re.sub(r"\s+", " ", (text or "")).strip()
     return text.strip("\"'“”‘’「」")
 
@@ -122,6 +163,16 @@ def template_greeting(
     matched_skills: list[str],
     max_chars: int = 120,
 ) -> str:
+    """根据档案、岗位和命中技能生成确定性的兜底招呼语。
+
+    Args:
+        profile: 候选人简历档案。
+        job: 待搜索、补充或发送的职位。
+        matched_skills: 已命中的简历技能列表。
+        max_chars: 招呼语允许的最大字符数。
+
+    Returns:
+        受字数上限约束的模板招呼语。"""
     target = profile.target_title.replace("工程师", "").strip() or "后端开发"
     skills = list(dict.fromkeys([*matched_skills, *profile.skills_core]))
     title = job.title.strip() or "相关岗位"
@@ -131,6 +182,14 @@ def template_greeting(
     ai_proj = bool(re.search(r"AI|Agent|人工智能|大模型|智能体|cursor|qoder|移行", _ctx_raw, re.I))
 
     def build(skill_count: int, title_text: str) -> str:
+        """按指定技能数量和职位标题长度拼接一句模板正文。
+
+        Args:
+            skill_count: 模板中使用的技能数量。
+            title_text: 模板中引用的职位标题。
+
+        Returns:
+            一句完整模板招呼语。"""
         chosen = "、".join(skills[:skill_count]) if skill_count else ""
         skill_part = f"，擅长{chosen}" if chosen else ""
         proj_part = "，做过用 Cursor AI Agent 的系统移行、也用 Qoder 做个人项目开发" if ai_proj else ""
@@ -154,6 +213,17 @@ def validate_greeting(
     max_chars: int = 120,
     min_chars: int = 0,
 ) -> tuple[bool, str, str]:
+    """清理并校验招呼语的占位符、夸大、姓名、技能、重复和字数。
+
+    Args:
+        text: 待处理文本。
+        profile: 候选人简历档案。
+        job: 待搜索、补充或发送的职位。
+        max_chars: 招呼语允许的最大字符数。
+        min_chars: 招呼语要求的最小字符数。
+
+    Returns:
+        (是否通过, 清理后正文, 拒绝原因) 元组。"""
     cleaned = clean_greeting(text)
     if not cleaned:
         return False, "", "AI 返回空文本"
@@ -192,7 +262,14 @@ _JOB_MIGR_RE = re.compile(r"迁移|移行|信创|国产化|国产替代|去IOE|�
 def _offtopic_db_claim(text: str, job: Job) -> bool:
     """招呼语声称「数据库/数据迁移」，但岗位本身没提迁移/移行 ⇒ 判跑题、回退模板。
     （用户 11-12 明确：招聘信息没提数据库迁移，招呼不许出现「Oracle→PostgreSQL 迁移」。）
-    只治「迁移」主张——单纯提 PostgreSQL/数据库技能词不算跑题。"""
+    只治「迁移」主张——单纯提 PostgreSQL/数据库技能词不算跑题。
+
+    Args:
+        text: 待处理文本。
+        job: 待搜索、补充或发送的职位。
+
+    Returns:
+        True 表示迁移经历与岗位主题无关。"""
     if not _MIGR_CLAIM_RE.search(text):
         return False
     ctx = " ".join([job.title, *job.tags, (job.description or "")[:800]]).casefold()
@@ -207,12 +284,26 @@ _AI_PROJ_RE = re.compile(r"cursor|qoder|ai\s*agent|系统移行|ai\s*项目", re
 
 def job_mentions_ai(job: Job) -> bool:
     """这岗是不是"涉 AI"——与 `_ai_project_missing` 共用这一把触发尺（同正则、同 800 字窗口），
-    免得"首探的提醒"与"判据的触发"两套口径，那种不一致最后都会变成"提醒了却没判／判了没提醒"。"""
+    免得"首探的提醒"与"判据的触发"两套口径，那种不一致最后都会变成"提醒了却没判／判了没提醒"。
+
+    Args:
+        job: 待搜索、补充或发送的职位。
+
+    Returns:
+        True 表示岗位涉及 AI 主题。"""
     ctx = " ".join([job.title, *job.tags, (job.description or "")[:800]])
     return bool(_AI_JOB_RE.search(ctx))
 
 
 def _ai_project_missing(text: str, job: Job) -> bool:
+    """判断 AI 相关岗位的招呼语是否缺少档案中的 AI 项目素材。
+
+    Args:
+        text: 待处理文本。
+        job: 待搜索、补充或发送的职位。
+
+    Returns:
+        True 表示 AI 岗正文未体现档案 AI 项目。"""
     if not job_mentions_ai(job):
         return False
     return not _AI_PROJ_RE.search(text)
@@ -229,12 +320,27 @@ _ANCHOR_EXTRA = ("手机银行", "目标储蓄", "银行", "华为", "MWC", "Cur
 
 
 def _profile_anchors(profile: Profile) -> tuple[str, ...]:
+    """收集档案技能、经历公司名和固定项目锚点。
+
+    Args:
+        profile: 候选人简历档案。
+
+    Returns:
+        可用于经历主张校验的档案锚点元组。"""
     companies = tuple(str(e.get("company") or "") for e in profile.experiences)
     return tuple(x for x in (*profile.all_skills, *_ANCHOR_EXTRA, *companies) if x)
 
 
 def _unsupported_claim(text: str, profile: Profile, job: Job) -> bool:
-    """第一句里的第一人称职责主张没有任何档案锚点 ⇒ 判编造；另外拦「把应聘公司写成雇主」。"""
+    """第一句里的第一人称职责主张没有任何档案锚点 ⇒ 判编造；另外拦「把应聘公司写成雇主」。
+
+    Args:
+        text: 待处理文本。
+        profile: 候选人简历档案。
+        job: 待搜索、补充或发送的职位。
+
+    Returns:
+        True 表示第一人称经历主张缺乏档案依据或冒认应聘公司。"""
     first = re.split(r"[。！？；]", text, maxsplit=1)[0]
     if f"我是{profile.name}" in first and _CLAIM_VERBS_RE.search(first):
         hay = first.casefold()
@@ -257,6 +363,13 @@ _NUMBER_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(%|％|‰|倍)")
 
 
 def _profile_text(profile: Profile) -> str:
+    """将候选人档案拼接为供事实守卫比对的文本。
+
+    Args:
+        profile: 候选人简历档案。
+
+    Returns:
+        用于数字和业务主张比对的档案全文。"""
     parts = [
         profile.name,
         str(profile.age),
@@ -277,7 +390,14 @@ def _unsupported_number(text: str, profile: Profile, job: Job) -> str:
 
     只在 `ai` 正文上生效：模板会原样引用职位标题里的数字（如「周末2倍」），那是 JD 的字。
     用「数字+单位」整枚比对，不做子串包含——档案里有 `2005` 不等于 `20%` 有出处。
-    """
+
+    Args:
+        text: 待处理文本。
+        profile: 候选人简历档案。
+        job: 待搜索、补充或发送的职位。
+
+    Returns:
+        首个没有出处的数字与单位组合；全部有出处时返回空串。"""
     pool = (_profile_text(profile) + " " + " ".join([job.title, *job.tags, job.description or ""])).replace(" ", "")
     for num, unit in _NUMBER_RE.findall(text):
         token = num + ("%" if unit in "%％" else unit)
@@ -305,7 +425,14 @@ def _jd_only_claim(text: str, profile: Profile, job: Job) -> str:
     做法：先把片段里的通用词整词剔掉，剩下的连续汉字段若 ≥3 字、在 JD 原文里出现、档案里没有，
     就判编造。为什么不是按子串扫：子串会在边界留残字（「系统稳定性与扩展」→「统稳定性与扩」），
     把通用质量词误判成业务词；整词剔完再看剩余段，才不会把「稳定性/扩展性」当作经历主张。
-    """
+
+    Args:
+        text: 待处理文本。
+        profile: 候选人简历档案。
+        job: 待搜索、补充或发送的职位。
+
+    Returns:
+        首个仅出现在 JD 中的业务词；未发现时返回空串。"""
     jd = " ".join([job.title, *job.tags, (job.description or "")[:2000]])
     prof = _profile_text(profile)
     for sentence in re.split(r"[。！？；]", text):
@@ -369,16 +496,41 @@ RETRY_WHITELIST = (
 
 
 def _too_long_reason(raw: int, window: int, kept: int) -> str:
-    """超窗那一格的固定措辞：既是给人看的拒绝原因，也是白名单认的那枚前缀（`超长：`）。"""
+    """超窗那一格的固定措辞：既是给人看的拒绝原因，也是白名单认的那枚前缀（`超长：`）。
+
+    Args:
+        raw: 清理后原稿字符数。
+        window: 配置的字数上限。
+        kept: 截断后保留的字符数。
+
+    Returns:
+        固定格式的超长拒绝原因。"""
     return f"超长：上一稿 {raw} 字＞窗口 {window} 字（机器截断后只剩 {kept} 字）"
 
 
 def should_retry(reason: str) -> bool:
-    """这一条拒绝理由值不值得再问一次模型；同一句正文始终要过全部守卫。"""
+    """这一条拒绝理由值不值得再问一次模型；同一句正文始终要过全部守卫。
+
+    Args:
+        reason: 拒绝、重问或跳过原因。
+
+    Returns:
+        True 表示该拒绝原因允许定向重问一次。"""
     return any(k in str(reason or "") for k in RETRY_WHITELIST)
 
 
 def retry_rules_for(reason: str, raw: int, window: int, kept: int, budget: int) -> str:
+    """按拒绝原因选择对应的一次性重问提示词。
+
+    Args:
+        reason: 拒绝、重问或跳过原因。
+        raw: 原始字符数或原始文本。
+        window: 上一稿的字数上限。
+        kept: 截断后保留的字符数。
+        budget: 重问稿允许的最大字符数。
+
+    Returns:
+        对应拒绝原因的重问提示词。"""
     if reason.startswith("超长："):
         return RETRY_LENGTH.format(raw=raw, window=window, kept=kept, budget=budget)
     if reason.startswith(("把 JD 里的「", "第一人称职责主张没有档案依据")):
@@ -408,7 +560,12 @@ def strip_self_negation(text: str) -> tuple[str, int]:
 
     切完补一次标点缝合（`，，`／开头逗号／句中小句号后跟逗号），免得留出一个断句。
     **不动守卫**：矛盾档那条闸还在原处，只是这一副句式不再喂给它。
-    """
+
+    Args:
+        text: 待处理文本。
+
+    Returns:
+        (新正文, 切除处数) 元组。"""
     串 = str(text or "")
     新, 数 = SELF_NEGATION_RE.subn("", 串)
     if not 数:
@@ -429,7 +586,12 @@ def ai_material_tokens(profile: Profile) -> tuple[str, ...]:
     ⚠️ 第二版仍漏一枚：语料里带上了 `all_skills`，而技能表本身有一枚叫「AI Agent」，
     于是 `…Docker AI Agent AI辅助编程` 这种拼接把 **Docker** 也当成工具名。⇒ 语料只取"叙述性文本"
     （summary／写作风格／亮点／经历），技能表不进：技能名是打分用的词表，不是"我用过某工具"的素材。
-    """
+
+    Args:
+        profile: 候选人简历档案。
+
+    Returns:
+        档案叙述文本中识别出的 AI 工具名元组。"""
     全 = " ".join([profile.summary, profile.greeting_style, *profile.highlights,
                    *[str(v) for e in profile.experiences for v in e.values()]])
     词: list[str] = []
@@ -440,7 +602,14 @@ def ai_material_tokens(profile: Profile) -> tuple[str, ...]:
 
 
 def ai_material_named(text: str, profile: Profile) -> str:
-    """这句话点到了档案里的哪一枚 AI 素材（没点到返回空串）。"""
+    """这句话点到了档案里的哪一枚 AI 素材（没点到返回空串）。
+
+    Args:
+        text: 待处理文本。
+        profile: 候选人简历档案。
+
+    Returns:
+        正文首个点名的档案 AI 工具；未点名时返回空串。"""
     串 = str(text or "").lower()
     for 词 in ai_material_tokens(profile):
         if 词.lower() in 串:
@@ -459,7 +628,13 @@ def demands_profile_skills(job: Job, profile: Profile) -> list[str]:
     把 `<域>` 填成了档案里**就有**的东西。
     这里不是改例句、也不是放宽守卫（例句教的是诚实、守卫拦的是自相矛盾，两者都不该为了少烧一次而削弱），
     而是**按岗**提前把条件说明白：这个岗要的东西档案里就有 ⇒ 正文里别出现"没做过"。
-    """
+
+    Args:
+        job: 待搜索、补充或发送的职位。
+        profile: 候选人简历档案。
+
+    Returns:
+        岗位明确要求且档案已有对应经历的技能或锚点。"""
     文本 = " ".join([job.title or "", job.description or "", *job.tags])
     特定 = [s for s in profile.all_skills if s not in _GENERIC_SKILLS_FOR_CONTRADICTION]
     特定 += list(_EXPERIENCE_ANCHORS)
@@ -483,7 +658,13 @@ PRE_RULES = (
 
 
 def _accepts_extra_rules(fn) -> bool:
-    """夹具/旧客户端没有 extra_rules 参数时就不重问（保持既有行为）。"""
+    """夹具/旧客户端没有 extra_rules 参数时就不重问（保持既有行为）。
+
+    Args:
+        fn: 待检查是否支持额外规则参数的可调用对象。
+
+    Returns:
+        True 表示可调用对象签名支持 extra_rules。"""
     try:
         return "extra_rules" in inspect.signature(fn).parameters
     except (TypeError, ValueError):
@@ -513,6 +694,19 @@ def build_greeting(
     logger=None,
     min_chars: int = 0,
 ) -> Greeting:
+    """生成 AI 或模板招呼语，并在允许时执行一次定向重问。
+
+    Args:
+        ai_client: AI 客户端；为 None 时只生成模板。
+        profile: 候选人简历档案。
+        job: 待搜索、补充或发送的职位。
+        match: 职位的规则或 AI 增强匹配结果。
+        max_chars: 招呼语允许的最大字符数。
+        logger: 日志记录器；为 None 时使用模块默认记录器。
+        min_chars: 招呼语要求的最小字符数。
+
+    Returns:
+        包含正文、来源和审计信息的 Greeting。"""
     rejected, why = "", ""
     切数 = 0
     素材 = ""
@@ -633,6 +827,14 @@ _EXPERIENCE_ANCHORS = ("对日", "日本", "银行", "金融", "通信")
 
 
 def _contradictory_not_done(text: str, profile: Profile) -> bool:
+    """识别岗位要求与档案已有技能相同却声称没做的矛盾句。
+
+    Args:
+        text: 待处理文本。
+        profile: 候选人简历档案。
+
+    Returns:
+        True 表示发现自相矛盾的没做过表述。"""
     specific = [s for s in profile.all_skills if s not in _GENERIC_SKILLS_FOR_CONTRADICTION]
     specific += list(_EXPERIENCE_ANCHORS)
     for m in _CONTRADICT_RE.finditer(text):
@@ -644,6 +846,14 @@ def _contradictory_not_done(text: str, profile: Profile) -> bool:
 
 # ---- 乙补：数字挂错来源（11-14 金千枝：「Cursor 系统移行…减少测试工时约 40%」，40% 其实出自 Selenium 平台）----
 def _cjk_ngrams(text: str, n: int = 4) -> set[str]:
+    """提取连续汉字文本中的固定长度 n-gram 集合。
+
+    Args:
+        text: 待处理文本。
+        n: 汉字 n-gram 的长度。
+
+    Returns:
+        汉字 n-gram 集合。"""
     flat = re.sub(r"\s+", "", text)
     out: set[str] = set()
     for run in re.findall(r"[\u4e00-\u9fff]{4,}", flat):
@@ -652,7 +862,13 @@ def _cjk_ngrams(text: str, n: int = 4) -> set[str]:
 
 
 def _number_sources(profile: Profile) -> dict[str, list[str]]:
-    """档案里每个「数字+单位」出现在哪些句子里（亮点/简介/经历/项目）。"""
+    """档案里每个「数字+单位」出现在哪些句子里（亮点/简介/经历/项目）。
+
+    Args:
+        profile: 候选人简历档案。
+
+    Returns:
+        数字单位组合到档案来源句列表的映射。"""
     corpus = "；".join(
         [*profile.highlights, profile.summary,
          *(str(e) for e in profile.experiences),
@@ -671,7 +887,13 @@ def _misattributed_number(text: str, profile: Profile) -> str:
     写成「Cursor 系统移行…减少测试工时约 40%」＝把两件事缝在一起。
     判据＝招呼句与该数字的档案来源句共享 ≥4 字汉字片段；不共享就判挂错来源、回退模板。
     实测（11-14 全 38 条已发正文）：命中 1 条（正是金千枝那条），误杀 0。
-    """
+
+    Args:
+        text: 待处理文本。
+        profile: 候选人简历档案。
+
+    Returns:
+        首个来源归属可疑的数字组合；未发现时返回空串。"""
     sources = _number_sources(profile)
     for sent in re.split(r"[。！？；]", text):
         grams = _cjk_ngrams(sent)

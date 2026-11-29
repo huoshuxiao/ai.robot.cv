@@ -1,8 +1,18 @@
+/**
+ * @file 智联页面主世界桥接：同步职位卡片数据并触发官方会话事件。
+ */
+
+/**
+ * 初始化智联页面桥接与卡片同步。
+*/
 (function () {
   if (window.__jobbotZhaopinLoaded) return;
   window.__jobbotZhaopinLoaded = true;
 
-  window.addEventListener("jobbot:zhaopin-prechat", (event) => {
+  window.addEventListener("jobbot:zhaopin-prechat", /**
+    * 处理 jobbot:zhaopin-prechat 事件。
+    * @param {Event} event 触发的事件对象。
+    */ (event) => {
     const requestId = event.detail && event.detail.requestId;
     const jobId = String((event.detail && event.detail.jobId) || "");
     let result = { requestId, ok: false, error: "职位页状态尚未加载" };
@@ -47,6 +57,9 @@
     window.dispatchEvent(new CustomEvent("jobbot:zhaopin-prechat-result", { detail: result }));
   });
 
+  /**
+   * 将智联卡片 Vue 数据同步到页面数据属性。
+  */
   function syncCards() {
     for (const card of document.querySelectorAll(".job-card")) {
       const job = card.__vue__ && card.__vue__.job;

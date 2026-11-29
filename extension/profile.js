@@ -1,3 +1,11 @@
+/**
+ * @file 候选人档案：向扩展内容脚本提供求职者基本信息、技能与经历。
+ */
+
+/**
+ * 将候选人档案挂载到扩展全局对象。
+ * @param {object} root 接收候选人档案的全局对象。
+*/
 (function (root) {
   root.JOBBOT_PROFILE = {
     name: "孙文昆",

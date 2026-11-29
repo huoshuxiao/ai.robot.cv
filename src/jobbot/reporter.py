@@ -1,3 +1,5 @@
+"""格式化投递计划、状态统计和每日投递报告。"""
+
 from __future__ import annotations
 
 import json
@@ -22,10 +24,25 @@ STATUS_LABELS = {
 
 
 def _width(text: str) -> int:
+    """计算文本在终端表格中的显示宽度，中日韩字符按两格计。
+
+    Args:
+        text: 待处理文本。
+
+    Returns:
+        终端显示宽度。"""
     return sum(2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1 for ch in str(text))
 
 
 def _clip(text: str, width: int) -> str:
+    """按显示宽度裁剪文本，超长时追加省略号。
+
+    Args:
+        text: 待处理文本。
+        width: 目标显示宽度。
+
+    Returns:
+        裁剪后的文本。"""
     text = str(text)
     if _width(text) <= width:
         return text
@@ -41,6 +58,14 @@ def _clip(text: str, width: int) -> str:
 
 
 def _pad(text: str, width: int) -> str:
+    """按显示宽度裁剪并用空格补齐文本。
+
+    Args:
+        text: 待处理文本。
+        width: 目标显示宽度。
+
+    Returns:
+        补齐到目标显示宽度的文本。"""
     text = _clip(text, width)
     return text + " " * max(0, width - _width(text))
 
@@ -51,7 +76,12 @@ def _skip_category(reason: str) -> str:
     顺序是判据的一部分：先认台账/平台那两类（它们会出现在任何原因里），再认硬闸那几档，
     最后才是兜底。兜底桶名字故意写得难听（「低分/其他」）——11-18 现读那一格塌成
     87/98 的时候，读的人以为真是"分数不够"，其实是**没有对应的桶**。
-    """
+
+    Args:
+        reason: 拒绝、重问或跳过原因。
+
+    Returns:
+        对应的跳过原因分类名称。"""
     if "已投递" in reason or "计划" in reason:
         return "已在台账"
     if "平台显示" in reason:
@@ -86,7 +116,12 @@ def _blocking_reason(row) -> str:
     整段拼起来喂给 `_skip_category` 会让加分句里的字样抢先命中（11-18 现读踩过：
     「薪资上限 … ⇒ 硬拦，不投递」配上「岗位标题匹配」，拼串后仍要按拦下那句归桶）。
     所以先按"哪句里有拦下字样"挑，挑不到才退回第 0 枚。
-    """
+
+    Args:
+        row: 单条台账或流水记录。
+
+    Returns:
+        最可能拦下该行的原因文本。"""
     reasons = row.get("reasons")
     if isinstance(reasons, list):
         for r in reasons:
@@ -98,7 +133,13 @@ def _blocking_reason(row) -> str:
 
 
 def _flow时刻(值) -> datetime | None:
-    """流水 `time`（ISO8601）⇒ 带时区 datetime；读不动返回 None（**不折成零行**）。"""
+    """流水 `time`（ISO8601）⇒ 带时区 datetime；读不动返回 None（**不折成零行**）。
+
+    Args:
+        值: 待解析的流水时间值。
+
+    Returns:
+        带时区时间；无法解析时返回 None。"""
     try:
         刻 = datetime.fromisoformat(str(值 or ""))
     except ValueError:
@@ -107,6 +148,15 @@ def _flow时刻(值) -> datetime | None:
 
 
 def _在窗内(row, 起, 止) -> bool:
+    """判断流水行时间是否落在闭区间内，时间非法时返回 False。
+
+    Args:
+        row: 单条台账或流水记录。
+        起: 时间窗的起始时刻。
+        止: 时间窗的结束时刻。
+
+    Returns:
+        True 表示时间有效且位于窗口内。"""
     刻 = _flow时刻(row.get("time"))
     return 刻 is not None and 起 <= 刻 <= 止
 
@@ -130,7 +180,15 @@ def skip_breakdown_from_flow(
 
     返回的说明串不是装饰：读不到文件／日期格式对不上／零行，都要能各自念出一句不同的话，
     否则"没跑成"会被读成"今天没拦下任何东西"。
-    """
+
+    Args:
+        flow_path: 判定流水 JSONL 文件路径。
+        day: 报告或统计对应的自然日。
+        platform: 报告平台名称；流水无平台字段，因此只影响说明文字。
+        window: 闭区间 (起时刻, 止时刻)；为 None 时按自然日统计。
+
+    Returns:
+        (分类 Counter, 统计口径或失败说明) 元组。"""
     计: Counter = Counter()
     if not flow_path or not Path(flow_path).exists():
         return 计, f"判不了：流水文件不在（{flow_path}）"
@@ -192,7 +250,14 @@ def fit_breakdown_from_flow(
     为什么要这一格：11-18 现读 417 枚 `ai_fit` 几乎只出 65／75／85 三档（min=65、max=85），
     而合并分＝规则×0.4＋AI×0.6、过闸线 60 ⇒ "排序交给 AI"实际拿到的是**三档跳变**，
     同一枚规则分换一档就能翻过/落回 60。不写下来的话，任何人看报表都会以为 fit 是连续分。
-    """
+
+    Args:
+        flow_path: 判定流水 JSONL 文件路径。
+        day: 报告或统计对应的自然日。
+        window: 闭区间 (起时刻, 止时刻)；为 None 时按自然日统计。
+
+    Returns:
+        (AI 契合度 Counter, 统计口径或失败说明) 元组。"""
     计: Counter = Counter()
     if not flow_path or not Path(flow_path).exists():
         return 计, f"判不了：流水文件不在（{flow_path}）"
@@ -240,7 +305,12 @@ def _area_cell(row) -> str:
 
     老库的 `area` 是迁移补出来的空串——不许折成"没地区"就完事，要念成**这一条没记到地区**，
     否则"扩展没传 area"与"这条岗真没有地区"在报告里长一个样。
-    """
+
+    Args:
+        row: 单条台账或流水记录。
+
+    Returns:
+        地区文本；缺失时返回未记地区。"""
     try:
         value = str(row["area"] or "").strip()
     except (IndexError, KeyError):
@@ -249,12 +319,25 @@ def _area_cell(row) -> str:
 
 
 def _city_of(area: str) -> str:
-    """`大连·甘井子区·七贤岭` 取到城市那一层，用来做分地区小结。"""
+    """`大连·甘井子区·七贤岭` 取到城市那一层，用来做分地区小结。
+
+    Args:
+        area: 职位地区原值；为 None 时使用职位 location。
+
+    Returns:
+        地区字符串第一层的城市名称。"""
     head = str(area or "").split("·", 1)[0].strip()
     return head or "未记地区"
 
 
 def format_plan(plan: Plan) -> str:
+    """将投递计划格式化为终端可读文本。
+
+    Args:
+        plan: 待落盘的投递计划。
+
+    Returns:
+        终端可读的计划文本。"""
     lines = [
         f"投递计划 {plan.run_id}",
         f"平台：{plan.platform}　城市：{plan.city}　生成：{plan.created_at}　"
@@ -303,8 +386,20 @@ def _轮次序(rows) -> dict:
     为什么按 `run_id` 而不是按行时间：11-18 一天里跑了 3 场（台账 `今日各 run` 三组各 10 行），
     读的人看日报分不清"这行是哪一场发的"，也就答不出"最新一轮发了什么"。
     取每一场最早的 `sent_at/created_at` 当该场的起点；起点读不动的行归到「R?」（不折进任何一场）。
-    """
+
+    Args:
+        rows: 台账或流水行集合。
+
+    Returns:
+        run_id 到 R1、R2 等轮次名称的映射。"""
     def 起点(row) -> str:
+        """提取流水行最早可用的发送或创建时间字符串。
+
+        Args:
+            row: 单条台账或流水记录。
+
+        Returns:
+            发送或创建时间字符串，均缺失时为空串。"""
         return str(row["sent_at"] or row["created_at"] or "")
 
     最早: dict[str, str] = {}
@@ -328,6 +423,19 @@ def write_daily_report(
     window: tuple | None = None,
     offday: bool = False,
 ) -> tuple[Path, dict[str, int]]:
+    """按日期和平台生成 Markdown 日报并返回路径与状态计数。
+
+    Args:
+        storage: SQLite 台账对象。
+        reports_dir: 日报输出目录。
+        day: 报告或统计对应的自然日。
+        platform: 平台配置对象或平台标识。
+        flow_path: 判定流水 JSONL 文件路径。
+        window: 本场闭区间 (起时刻, 止时刻)，用于跨零点流水统计。
+        offday: 当前报告日期是否晚于本场起场日。
+
+    Returns:
+        (日报路径, 状态计数) 元组。"""
     rows = storage.list_for_date(day, platform)
     counts = Counter(row["status"] for row in rows)
     reports_dir.mkdir(parents=True, exist_ok=True)
@@ -338,6 +446,13 @@ def write_daily_report(
     # 排序改成"最新轮次在前、轮内按更新时间倒序"：老顺序是分数倒序，一天跑三场时 newest 埋在中间。
     # 分数仍然显示，只是不再当第一排序键。序号按**数值**比，`R10` 不许排到 `R2` 前面。
     def 序号(row) -> int:
+        """将 R1、R2 等轮次名称转换为数值排序键。
+
+        Args:
+            row: 单条台账或流水记录。
+
+        Returns:
+            轮次数值；无有效轮次时返回 0。"""
         名 = 轮次.get(str(row["run_id"] or "").strip())
         return int(名[1:]) if 名 and 名[1:].isdigit() else 0
 
@@ -440,7 +555,17 @@ def refresh_daily_reports(
     不会越跑越多份、也不会把行叠两遍。
 
     `window=(起时刻, 止时刻)`：这一场真的动过的那段时刻（第 22 号乙）。跨零点时不再把一场拆成两天。
-    """
+
+    Args:
+        storage: SQLite 台账对象。
+        reports_dir: 日报输出目录。
+        day: 报告或统计对应的自然日。
+        flow_path: 判定流水 JSONL 文件路径。
+        window: 本场闭区间 (起时刻, 止时刻)，用于跨零点流水统计。
+        start_day: 本场起场日期，用于跨零点日报去重。
+
+    Returns:
+        全部日报的 (路径, 状态计数) 列表。"""
     # `offday`：这一份的日期不是本场起场日 ⇒ 分档段只指路（配合 `window` 两向都不重复、不混场）
     wrote = [write_daily_report(storage, reports_dir, day, None, flow_path, window,
                                 offday=bool(start_day and day != start_day))]
@@ -456,6 +581,13 @@ def refresh_daily_reports(
 
 
 def format_counts(counts: dict[str, int]) -> str:
+    """按固定状态顺序将计数字典格式化为中文摘要。
+
+    Args:
+        counts: 状态名称到记录数量的映射。
+
+    Returns:
+        固定状态顺序的中文计数摘要。"""
     if not counts:
         return "暂无记录"
     order = ["sent", "planned", "unknown", "requires_action", "skipped", "failed"]

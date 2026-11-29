@@ -1,0 +1,8 @@
+include README.md
+include AGENTS.md
+include CHANGELOG.md
+include start_jobbot.py
+recursive-include config selectors.*.yaml
+recursive-include extension *
+recursive-include .qoder/skills *.md *.py
+recursive-include data/verify-20261104 *.py

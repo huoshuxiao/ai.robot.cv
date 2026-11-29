@@ -1,10 +1,14 @@
+"""命令行入口：配置加载、平台适配、计划、发送、日报与桥服务。"""
+
 from __future__ import annotations
 
 import argparse
+import importlib.resources
 import json
 import logging
 import os
 import random
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -14,6 +18,7 @@ from datetime import date, datetime
 from pathlib import Path
 from urllib.parse import quote
 
+from . import __version__
 from .adapters import (
     AdapterError,
     BossAdapter,
@@ -48,6 +53,14 @@ EXIT_RISK = 6
 
 
 def _setup_logging(verbose: bool) -> None:
+    """配置日志级别、格式与输出流。
+
+    Args:
+        verbose: 是否输出调试日志。
+
+    Returns:
+        处理结果。
+    """
     logging.basicConfig(
         level=logging.DEBUG if verbose else logging.INFO,
         format="%(asctime)s %(levelname)s %(message)s",
@@ -64,6 +77,16 @@ def _make_adapter(
     headless: bool | None = None,
     logger: logging.Logger | None = None,
 ):
+    """按平台配置创建对应的职位适配器。
+
+    Args:
+        cfg: 已加载的配置对象。
+        profile: 已加载的简历档案。
+        platform_name: 平台名称。
+        fixture: 离线职位 JSON 路径；为空时使用真实平台。
+        headless: 是否使用无头浏览器；为空时跟随配置。
+        logger: 日志记录器。
+    """
     pc = cfg.platform(platform_name)
     logger = logger or logging.getLogger("jobbot")
     common = (pc, cfg.search, cfg.defaults, profile, logger)
@@ -86,6 +109,19 @@ def _apply_plan(
     plan_path: Path,
     assume_yes: bool,
 ) -> int:
+    """执行投递计划、记录发送结果并写出结果文件。
+
+    Args:
+        cfg: 已加载的配置对象。
+        storage: storage 参数。
+        adapter: adapter 参数。
+        plan: 待执行计划。
+        plan_path: 计划文件路径。
+        assume_yes: 是否跳过逐条确认直接发送。
+
+    Returns:
+        处理结果。
+    """
     pc = cfg.platform(plan.platform)
     if not assume_yes and not sys.stdin.isatty():
         print("非交互环境必须显式加 --yes 才会发送消息。", file=sys.stderr)
@@ -111,6 +147,16 @@ def _apply_plan(
     records: list[dict] = []
 
     def record(item, status: str, error: str = "") -> None:
+        """把单条计划的处理结果追加到结果列表。
+
+        Args:
+            item: 当前处理的计划条目。
+            status: 本条处理状态。
+            error: 本条处理错误信息。
+
+        Returns:
+            处理结果。
+        """
         records.append(
             {
                 "job_id": item.job.job_id,
@@ -214,6 +260,15 @@ def _apply_plan(
 
 
 def _resolve_plan_path(cfg: Config, value: str) -> Path:
+    """解析计划文件路径或 run id 对应的计划文件。
+
+    Args:
+        cfg: 已加载的配置对象。
+        value: 日志级别或配置值。
+
+    Returns:
+        处理结果。
+    """
     candidate = Path(value).expanduser()
     if candidate.is_file():
         return candidate.resolve()
@@ -224,6 +279,11 @@ def _resolve_plan_path(cfg: Config, value: str) -> Path:
 
 
 def _check_browser() -> tuple[bool, str]:
+    """检查系统浏览器是否可用。
+
+    Returns:
+        处理结果。
+    """
     try:
         from playwright.sync_api import sync_playwright
     except ImportError:
@@ -252,8 +312,78 @@ def _check_browser() -> tuple[bool, str]:
                 pass
 
 
+def cmd_init(args) -> int:
+    """创建包含配置模板、扩展和验收工具的独立工作区。
+
+    Args:
+        args: 命名空间参数。
+
+    Returns:
+        处理结果。
+    """
+    target = Path(args.path).expanduser().resolve()
+    if target.exists() and any(target.iterdir()) and not args.force:
+        print(f"目标目录非空：{target}；确认覆盖请加 --force", file=sys.stderr)
+        return EXIT_CONFIG
+    target.mkdir(parents=True, exist_ok=True)
+    resources = importlib.resources.files("jobbot").joinpath("resources")
+    for name in ("config", "extension", "data"):
+        source = resources.joinpath(name)
+        if source.is_dir():
+            shutil.copytree(source, target / name, dirs_exist_ok=True)
+    config_dir = target / "config"
+    shutil.copy2(
+        resources.joinpath("config/config.example.yaml"), config_dir / "config.yaml"
+    )
+    shutil.copy2(
+        resources.joinpath("config/profile.example.yaml"), config_dir / "profile.yaml"
+    )
+    launcher = resources.joinpath("start_jobbot.py")
+    if launcher.is_file():
+        shutil.copy2(launcher, target / "start_jobbot.py")
+        (target / "start_jobbot.py").chmod(0o755)
+    for name in ("data", "logs", "reports"):
+        (target / name).mkdir(exist_ok=True)
+    print(f"已创建工作区：{target}")
+    print("下一步：编辑 config/profile.yaml，运行 jobbot --config config/config.yaml doctor")
+    return EXIT_OK
+
+
+def _packaged_resources_status() -> tuple[bool, str]:
+    """检查安装包中的产品资源是否完整。
+
+    Returns:
+        元组第一项表示资源是否齐全，第二项为人类可读的检查说明。
+    """
+    resources = importlib.resources.files("jobbot").joinpath("resources")
+    required = (
+        "start_jobbot.py",
+        "config/config.example.yaml",
+        "config/profile.example.yaml",
+        "extension/manifest.json",
+        "data/verify-20261104/audit_run.py",
+    )
+    missing = [name for name in required if not resources.joinpath(name).is_file()]
+    if missing:
+        return False, "缺少：" + "、".join(missing)
+    return True, f"完整（{len(required)} 项关键资源）"
+
+
 def cmd_doctor(args, cfg: Config, profile: Profile) -> int:
+    """执行配置、简历、浏览器、AI 与登录态自检。
+
+    Args:
+        args: 命名空间参数。
+        cfg: 已加载的配置对象。
+        profile: 已加载的简历档案。
+
+    Returns:
+        处理结果。
+    """
     print("== 配置 ==")
+    print(f"版本：{__version__}")
+    resources_ok, resources_info = _packaged_resources_status()
+    print(f"产品资源：{resources_info}")
     print(f"配置文件：{cfg.path}")
     print(f"项目根目录：{cfg.root}")
     for name, pc in cfg.platforms.items():
@@ -364,12 +494,22 @@ def cmd_doctor(args, cfg: Config, profile: Profile) -> int:
             return EXIT_LOGIN
     else:
         print("未检查（加 --live 会打开浏览器读取登录态）")
-    return EXIT_OK if browser_ok else EXIT_CONFIG
+    return EXIT_OK if browser_ok and resources_ok else EXIT_CONFIG
 
 
 def _login_cookie_present(
     profile_dir: Path, platform_name: str = "boss", selectors_path: Path | None = None
 ) -> bool:
+    """检查平台 profile 中是否存在有效登录 Cookie。
+
+    Args:
+        profile_dir: profile_dir 参数。
+        platform_name: 平台名称。
+        selectors_path: selectors_path 参数。
+
+    Returns:
+        处理结果。
+    """
     host = "zhipin" if platform_name == "boss" else "zhaopin"
     names = set(LOGIN_COOKIES) if platform_name == "boss" else {"at", "uid"}
     if selectors_path:
@@ -402,6 +542,15 @@ def _login_cookie_present(
 
 
 def _manual_login(platform, timeout: int) -> int:
+    """打开浏览器等待用户手工完成平台登录。
+
+    Args:
+        platform: 平台配置对象。
+        timeout: 等待收官的超时秒数。
+
+    Returns:
+        处理结果。
+    """
     profile_dir = platform.user_data_dir
     if profile_dir is None:
         print(f"{platform.name} 平台缺少 user_data_dir 配置", file=sys.stderr)
@@ -441,11 +590,31 @@ def _manual_login(platform, timeout: int) -> int:
 
 
 def cmd_login(args, cfg: Config, profile: Profile) -> int:
+    """执行指定平台的手工登录流程。
+
+    Args:
+        args: 命名空间参数。
+        cfg: 已加载的配置对象。
+        profile: 已加载的简历档案。
+
+    Returns:
+        处理结果。
+    """
     pc = cfg.platform(args.platform)
     return _manual_login(pc, args.timeout)
 
 
 def _prepare_ai(cfg: Config, profile: Profile, logger: logging.Logger) -> AIClient:
+    """按配置创建并检查 AI 客户端。
+
+    Args:
+        cfg: 已加载的配置对象。
+        profile: 已加载的简历档案。
+        logger: 日志记录器。
+
+    Returns:
+        处理结果。
+    """
     client = AIClient(cfg.ai, profile, logger)
     if not cfg.ai.enabled:
         logger.info("AI 已关闭，使用规则评分 + 模板招呼语")
@@ -459,6 +628,16 @@ def _prepare_ai(cfg: Config, profile: Profile, logger: logging.Logger) -> AIClie
 
 
 def cmd_plan(args, cfg: Config, profile: Profile) -> int:
+    """生成不发送消息的投递计划。
+
+    Args:
+        args: 命名空间参数。
+        cfg: 已加载的配置对象。
+        profile: 已加载的简历档案。
+
+    Returns:
+        处理结果。
+    """
     logger = logging.getLogger("jobbot")
     platform_name = cfg.platform(args.platform).name
     storage = Storage(cfg.storage.db)
@@ -482,7 +661,18 @@ def cmd_plan(args, cfg: Config, profile: Profile) -> int:
 def build_plan_url(
     cfg: Config, platform_name: str, run_id: str, limit: int | None = None, bridge_port: int = 8765
 ) -> str:
-    """把配置里的搜索口径拼成扩展 auto_plan 的入口 URL；扩展侧缺省值与配置不一致时以配置为准。"""
+    """把配置里的搜索口径拼成扩展 auto_plan 的入口 URL；扩展侧缺省值与配置不一致时以配置为准。
+
+    Args:
+        cfg: 已加载的配置对象。
+        platform_name: 目标平台名称。
+        run_id: 本场 run 标识。
+        limit: 本次入选数量覆盖值；为空时使用平台配置。
+        bridge_port: 扩展连接本地桥的端口。
+
+    Returns:
+        带配置哈希参数的自动计划入口 URL。
+    """
     if not 1 <= bridge_port <= 65535:
         raise ConfigError(f"桥端口必须是 1-65535：{bridge_port}")
     pc = cfg.platform(platform_name)
@@ -518,6 +708,16 @@ def build_plan_url(
 
 
 def cmd_plan_url(args, cfg: Config, profile: Profile) -> int:
+    """按当前配置生成扩展自动计划入口 URL。
+
+    Args:
+        args: 命名空间参数。
+        cfg: 已加载的配置对象。
+        profile: 已加载的简历档案。
+
+    Returns:
+        处理结果。
+    """
     platform_name = cfg.platform(args.platform).name
     run_id = args.run or f"{platform_name}{int(time.time())}"
     url = build_plan_url(cfg, platform_name, run_id, limit=args.limit, bridge_port=args.port)
@@ -562,6 +762,16 @@ def cmd_plan_url(args, cfg: Config, profile: Profile) -> int:
 
 
 def cmd_apply(args, cfg: Config, profile: Profile) -> int:
+    """执行已有投递计划，默认要求逐条确认。
+
+    Args:
+        args: 命名空间参数。
+        cfg: 已加载的配置对象。
+        profile: 已加载的简历档案。
+
+    Returns:
+        处理结果。
+    """
     logger = logging.getLogger("jobbot")
     if not args.yes and not sys.stdin.isatty():
         print("非交互环境必须显式加 --yes 才会发送消息。", file=sys.stderr)
@@ -581,6 +791,16 @@ def cmd_apply(args, cfg: Config, profile: Profile) -> int:
 
 
 def cmd_run(args, cfg: Config, profile: Profile) -> int:
+    """连续执行计划和经确认的发送流程。
+
+    Args:
+        args: 命名空间参数。
+        cfg: 已加载的配置对象。
+        profile: 已加载的简历档案。
+
+    Returns:
+        处理结果。
+    """
     logger = logging.getLogger("jobbot")
     platform_name = cfg.platform(args.platform).name
     storage = Storage(cfg.storage.db)
@@ -607,6 +827,16 @@ def cmd_run(args, cfg: Config, profile: Profile) -> int:
 
 
 def cmd_report(args, cfg: Config, profile: Profile) -> int:
+    """刷新并打印当前台账日报。
+
+    Args:
+        args: 命名空间参数。
+        cfg: 已加载的配置对象。
+        profile: 已加载的简历档案。
+
+    Returns:
+        处理结果。
+    """
     try:
         day = date.fromisoformat(args.date) if args.date else date.today()
     except ValueError:
@@ -630,6 +860,12 @@ def _area_map(cfg: Config) -> dict[str, str]:
     """从判定流水 `data/verdicts.jsonl` 回推 `job_id → 地区`（扩展每条判定都带了 `area` 原文）。
 
     这是给"加列之前那批历史行"用的**唯一可信来源**：地区不许由城市配置或公司名猜出来。
+
+    Args:
+        cfg: 已加载的配置对象。
+
+    Returns:
+        job_id 到地区原文的映射。
     """
     mapping: dict[str, str] = {}
     流水 = cfg.storage.verdicts
@@ -650,6 +886,16 @@ def _area_map(cfg: Config) -> dict[str, str]:
 
 
 def cmd_backfill_area(args, cfg: Config, profile: Profile) -> int:
+    """从现有记录回填地区字段。
+
+    Args:
+        args: 命名空间参数。
+        cfg: 已加载的配置对象。
+        profile: 已加载的简历档案。
+
+    Returns:
+        处理结果。
+    """
     storage = Storage(cfg.storage.db)
     mapping = _area_map(cfg)
     待填 = storage.areas_missing()
@@ -668,6 +914,16 @@ def cmd_backfill_area(args, cfg: Config, profile: Profile) -> int:
 
 
 def cmd_demo(args, cfg: Config, profile: Profile) -> int:
+    """运行离线演示流水线。
+
+    Args:
+        args: 命名空间参数。
+        cfg: 已加载的配置对象。
+        profile: 已加载的简历档案。
+
+    Returns:
+        处理结果。
+    """
     logger = logging.getLogger("jobbot")
     example = cfg.root / "examples" / "sample_jobs.json"
     if not example.exists():
@@ -729,6 +985,16 @@ def cmd_demo(args, cfg: Config, profile: Profile) -> int:
 
 
 def cmd_simulate(args, cfg: Config, profile: Profile) -> int:
+    """使用离线职位数据模拟匹配与发送流程。
+
+    Args:
+        args: 命名空间参数。
+        cfg: 已加载的配置对象。
+        profile: 已加载的简历档案。
+
+    Returns:
+        处理结果。
+    """
     from .models import Job
     from .simulation import simulate_jobs, write_simulation
 
@@ -792,6 +1058,16 @@ def cmd_simulate(args, cfg: Config, profile: Profile) -> int:
 
 
 def cmd_import_extension(args, cfg: Config, profile: Profile) -> int:
+    """导入扩展导出的结果文件。
+
+    Args:
+        args: 命名空间参数。
+        cfg: 已加载的配置对象。
+        profile: 已加载的简历档案。
+
+    Returns:
+        处理结果。
+    """
     from .extension_import import import_extension_file
 
     path = Path(args.file).expanduser()
@@ -814,6 +1090,16 @@ def cmd_import_extension(args, cfg: Config, profile: Profile) -> int:
 
 
 def cmd_bridge(args, cfg: Config, profile: Profile) -> int:
+    """启动本地 AI 桥服务。
+
+    Args:
+        args: 命名空间参数。
+        cfg: 已加载的配置对象。
+        profile: 已加载的简历档案。
+
+    Returns:
+        处理结果。
+    """
     from .bridge import serve_bridge
 
     serve_bridge(cfg, profile, args.port)
@@ -821,6 +1107,11 @@ def cmd_bridge(args, cfg: Config, profile: Profile) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """构建命令行参数解析器。
+
+    Returns:
+        处理结果。
+    """
     parser = argparse.ArgumentParser(
         prog="jobbot",
         description="AI 简历投递机器人：搜索职位 → 匹配评分 → 生成招呼语 → 人工确认投递。",
@@ -830,12 +1121,18 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument("--config", default="config/config.yaml", help="配置文件路径")
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     parser.add_argument("--db", default=None, help="覆盖台账数据库路径")
     parser.add_argument(
         "--ai", default=None, metavar="PROVIDER", help="覆盖 AI provider：local / online / off"
     )
     parser.add_argument("-v", "--verbose", action="store_true", help="输出调试日志")
     sub = parser.add_subparsers(dest="command", required=True)
+
+    p = sub.add_parser("init", help="创建独立工作区（配置模板、扩展、启动器、验收工具）")
+    p.add_argument("--path", default="jobbot-workspace", help="目标目录")
+    p.add_argument("--force", action="store_true", help="允许覆盖目标目录中的同名文件")
+    p.set_defaults(func=cmd_init)
 
     p = sub.add_parser("doctor", help="自检配置、浏览器、登录态")
     p.add_argument("--platform", default=None)
@@ -915,9 +1212,19 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """解析命令行、加载配置并分派命令。
+
+    Args:
+        argv: 命令行参数列表；为空时读取进程参数。
+
+    Returns:
+        处理结果。
+    """
     parser = build_parser()
     args = parser.parse_args(argv)
     _setup_logging(args.verbose)
+    if args.command == "init":
+        return cmd_init(args)
     try:
         cfg = load_config(args.config)
         if args.db:

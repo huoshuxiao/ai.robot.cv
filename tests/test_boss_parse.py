@@ -1,3 +1,5 @@
+"""验证 BOSS 职位卡片、详情、访问限制与登录状态的 HTML 解析。"""
+
 from __future__ import annotations
 
 from jobbot.adapters.boss import (
@@ -59,10 +61,20 @@ DETAIL_HTML = """
 
 
 def selectors(root):
+    """提供 selectors 辅助逻辑。
+
+    Args:
+        root: 仓库根目录或测试指定的根路径。
+    """
     return load_selectors(root / "config" / "selectors.boss.yaml")
 
 
 def test_parse_job_cards(root):
+    """验证 parse job cards 的预期行为。
+
+    Args:
+        root: 仓库根目录或测试指定的根路径。
+    """
     jobs = parse_job_cards(SEARCH_HTML, "boss", selectors(root))
     assert [job.job_id for job in jobs] == ["abc123", "def456"]
     first = jobs[0]
@@ -78,6 +90,11 @@ def test_parse_job_cards(root):
 
 
 def test_parse_job_detail(root):
+    """验证 parse job detail 的预期行为。
+
+    Args:
+        root: 仓库根目录或测试指定的根路径。
+    """
     job = Job(
         platform="boss",
         job_id="abc123",
@@ -99,6 +116,11 @@ def test_parse_job_detail(root):
 
 
 def test_detect_guard(root):
+    """验证 detect guard 的预期行为。
+
+    Args:
+        root: 仓库根目录或测试指定的根路径。
+    """
     sel = selectors(root)
     assert detect_guard("<html><body>正常页面</body></html>", "https://www.zhipin.com/", sel) is None
     assert detect_guard("<div class='geetest_panel'></div>", "https://x/", sel) == "captcha"
@@ -117,6 +139,11 @@ def test_detect_guard(root):
 
 
 def test_detect_login_state(root):
+    """验证 detect login state 的预期行为。
+
+    Args:
+        root: 仓库根目录或测试指定的根路径。
+    """
     sel = selectors(root)
     clean = "<html><body>职位列表</body></html>"
     assert detect_login_state(clean, "https://www.zhipin.com/", {"zp_token"}, sel) is True

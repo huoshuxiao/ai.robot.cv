@@ -1,3 +1,5 @@
+"""提供 Chromium 可执行文件和浏览器用户目录实例的探测工具。"""
+
 from __future__ import annotations
 
 import os
@@ -18,7 +20,13 @@ SYSTEM_CHROMIUM_CANDIDATES = (
 
 
 def profile_flags(cmdline: str) -> list[str]:
-    """从命令行里取出所有 --user-data-dir 的取值（NUL 分隔或空格分隔都支持）。"""
+    """从命令行里取出所有 --user-data-dir 的取值（NUL 分隔或空格分隔都支持）。
+
+    Args:
+        cmdline: 浏览器进程的完整命令行文本。
+
+    Returns:
+        命令行中全部 user-data-dir 参数值。"""
     text = cmdline.replace("\0", " ")
     values: list[str] = []
     for chunk in text.split("--user-data-dir")[1:]:
@@ -33,7 +41,12 @@ def find_profile_instances(user_data_dir: Path) -> list[tuple[int, float, str]]:
 
     同一个 profile 上若跑着更早启动的实例，`--load-extension` 只会把 URL 转给它，
     新代码不会被加载 —— 11-02 那次旧版扩展绕过分数闸就是这么来的。
-    """
+
+    Args:
+        user_data_dir: 浏览器持久化用户目录。
+
+    Returns:
+        按启动时间排序的 (PID, 启动时间, 进程名) 列表。"""
     target = str(Path(user_data_dir).expanduser())
     resolved = str(Path(target).resolve()) if Path(target).is_absolute() else target
     my_pid = os.getpid()
@@ -64,6 +77,10 @@ def find_profile_instances(user_data_dir: Path) -> list[tuple[int, float, str]]:
 
 
 def find_system_chromium() -> str | None:
+    """按候选顺序查找本机可执行的 Chromium 或 Chrome。
+
+    Returns:
+        首个可执行浏览器路径；未找到时返回 None。"""
     for candidate in SYSTEM_CHROMIUM_CANDIDATES:
         resolved = shutil.which(candidate) or candidate
         path = Path(resolved)

@@ -1,3 +1,5 @@
+"""搜索职位、去重、评分、精排并生成可落盘的投递计划。"""
+
 from __future__ import annotations
 
 import json
@@ -17,6 +19,7 @@ from .storage import Storage, now_local
 
 
 class Planner:
+    """串联职位搜索、去重、评分、AI 精排、招呼语和计划落盘。"""
     def __init__(
         self,
         config: Config,
@@ -27,6 +30,16 @@ class Planner:
         logger: logging.Logger | None = None,
         clock: Callable[[], datetime] = now_local,
     ):
+        """保存规划器依赖并允许注入日志与时钟。
+
+        Args:
+            config: 完整项目配置。
+            profile: 候选人简历档案。
+            storage: SQLite 台账对象。
+            adapter: 当前平台适配器。
+            ai_client: AI 客户端；为 None 时只生成模板。
+            logger: 日志记录器；为 None 时使用模块默认记录器。
+            clock: 返回当前时间的可调用函数。"""
         self.config = config
         self.profile = profile
         self.storage = storage
@@ -36,6 +49,14 @@ class Planner:
         self.clock = clock
 
     def build_plan(self, platform_name: str | None = None, limit: int | None = None) -> tuple[Plan, Path]:
+        """生成一个平台投递计划，受本轮和当日剩余配额约束。
+
+        Args:
+            platform_name: 要生成计划的平台名称。
+            limit: 本轮允许选择的最大职位数。
+
+        Returns:
+            (投递计划, 计划 JSON 路径) 元组。"""
         pc = self.config.platform(platform_name)
         now = self.clock()
         run_id = f"{pc.name}-{now:%Y%m%d-%H%M%S}-{secrets.token_hex(2)}"
@@ -166,6 +187,15 @@ class Planner:
 
     @staticmethod
     def _skip(job, reason: str, score: int) -> dict:
+        """将跳过职位整理为统一的审计字典。
+
+        Args:
+            job: 待搜索、补充或发送的职位。
+            reason: 拒绝、重问或跳过原因。
+            score: 职位评分。
+
+        Returns:
+            包含职位标识、分数和原因的跳过记录。"""
         return {
             "job_id": job.job_id,
             "title": job.title,
@@ -176,6 +206,13 @@ class Planner:
         }
 
     def _write_plan(self, plan: Plan) -> Path:
+        """先写临时文件再原子替换，落盘当前投递计划。
+
+        Args:
+            plan: 待落盘的投递计划。
+
+        Returns:
+            原子落盘后的计划文件路径。"""
         plans_dir = self.config.storage.plans_dir
         plans_dir.mkdir(parents=True, exist_ok=True)
         path = plans_dir / f"{plan.run_id}.json"
@@ -186,5 +223,12 @@ class Planner:
 
 
 def load_plan_file(path: str | Path) -> Plan:
+    """读取计划 JSON 文件并恢复 Plan 对象。
+
+    Args:
+        path: 文件或目录路径。
+
+    Returns:
+        从 JSON 恢复的 Plan。"""
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     return Plan.from_dict(data)

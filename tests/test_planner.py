@@ -1,3 +1,5 @@
+"""验证投递计划的数量限制、平台配额、去重与 AI 结果集成。"""
+
 from __future__ import annotations
 
 import json
@@ -12,6 +14,13 @@ FIXED = datetime(2026, 10, 31, 12, 0, 0).astimezone()
 
 
 def make_planner(cfg, profile, ai=None):
+    """提供 make_planner 辅助逻辑。
+
+    Args:
+        cfg: 已加载的应用配置。
+        profile: 用于匹配与提示词生成的候选人简历。
+        ai: 被测 AI 客户端或 AI 配置对象。
+    """
     storage = Storage(cfg.storage.db)
     pc = cfg.platform("boss")
     adapter = FixtureAdapter(
@@ -26,6 +35,12 @@ def make_planner(cfg, profile, ai=None):
 
 
 def test_plan_selects_five_and_records_skips(tmp_cfg, tmp_profile):
+    """验证 plan selects five and records skips 的预期行为。
+
+    Args:
+        tmp_cfg: 临时项目加载出的应用配置。
+        tmp_profile: 临时项目加载出的候选人简历。
+    """
     planner, storage, _ = make_planner(tmp_cfg, tmp_profile)
     plan, path = planner.build_plan("boss")
 
@@ -50,6 +65,12 @@ def test_plan_selects_five_and_records_skips(tmp_cfg, tmp_profile):
 
 
 def test_limit_override(tmp_cfg, tmp_profile):
+    """验证 limit override 的预期行为。
+
+    Args:
+        tmp_cfg: 临时项目加载出的应用配置。
+        tmp_profile: 临时项目加载出的候选人简历。
+    """
     planner, _, _ = make_planner(tmp_cfg, tmp_profile)
     plan, _ = planner.build_plan("boss", limit=2)
     assert len(plan.items) == 2
@@ -60,6 +81,10 @@ def test_planned_no_longer_blocks_replanning_but_sent_does(tmp_cfg, tmp_profile)
     """2026-11-04 裁定：注释掉「planned 3 天内不再投」这条限制——只发过的（sent，7 日窗）才拦。
 
     两半各挡一种错：只写第一半会把去重整条关掉而没人报警。
+
+    Args:
+        tmp_cfg: 临时项目加载出的应用配置。
+        tmp_profile: 临时项目加载出的候选人简历。
     """
     planner, storage, _ = make_planner(tmp_cfg, tmp_profile)
     first, _ = planner.build_plan("boss")
@@ -80,6 +105,12 @@ def test_planned_no_longer_blocks_replanning_but_sent_does(tmp_cfg, tmp_profile)
 
 
 def test_daily_quota_stops_planning(tmp_cfg, tmp_profile):
+    """验证 daily quota stops planning 的预期行为。
+
+    Args:
+        tmp_cfg: 临时项目加载出的应用配置。
+        tmp_profile: 临时项目加载出的候选人简历。
+    """
     planner, storage, _ = make_planner(tmp_cfg, tmp_profile)
     plan, _ = planner.build_plan("boss")
     for item in plan.items:
@@ -92,6 +123,13 @@ def test_daily_quota_stops_planning(tmp_cfg, tmp_profile):
 
 
 def test_platform_day_limit_is_respected(project, tmp_profile, mutate_cfg):
+    """验证 platform day limit is respected 的预期行为。
+
+    Args:
+        project: 复制配置与示例后得到的临时项目目录。
+        tmp_profile: 临时项目加载出的候选人简历。
+        mutate_cfg: 修改临时配置并返回重新加载结果的函数。
+    """
     cfg = mutate_cfg(lambda data: data["platforms"]["boss"].__setitem__("limit_per_day", 2))
     planner, _, _ = make_planner(cfg, tmp_profile)
     plan, _ = planner.build_plan("boss")
@@ -103,13 +141,33 @@ class FakeAI:
     config = SimpleNamespace(use_for_scoring=True)
 
     def score_job(self, job, match):
+        """实现测试替身的 score_job 方法。
+
+        Args:
+            self: 当前测试类实例。
+            job: 被测职位数据。
+            match: 规则匹配得到的职位结果。
+        """
         return 100, ["AI 认为高度匹配"], []
 
     def write_greeting(self, job, match):
+        """实现测试替身的 write_greeting 方法。
+
+        Args:
+            self: 当前测试类实例。
+            job: 被测职位数据。
+            match: 规则匹配得到的职位结果。
+        """
         return "您好，我是孙文昆，21年Java后端经验，熟悉Spring Boot，看到岗位很匹配，方便聊聊吗？"
 
 
 def test_ai_scores_and_greetings_are_used(tmp_cfg, tmp_profile):
+    """验证 ai scores and greetings are used 的预期行为。
+
+    Args:
+        tmp_cfg: 临时项目加载出的应用配置。
+        tmp_profile: 临时项目加载出的候选人简历。
+    """
     planner, _, _ = make_planner(tmp_cfg, tmp_profile, ai=FakeAI())
     plan, _ = planner.build_plan("boss")
     assert len(plan.items) == 5
@@ -121,15 +179,35 @@ def test_ai_scores_and_greetings_are_used(tmp_cfg, tmp_profile):
 
 class CountingAdapter(FixtureAdapter):
     def __init__(self, *args, **kwargs):
+        """初始化测试替身或辅助对象。
+
+        Args:
+            self: 当前测试类实例。
+            *args: 可变位置参数。
+            **kwargs: 可变关键字参数。
+        """
         super().__init__(*args, **kwargs)
         self.fetch_calls = 0
 
     def fetch_detail(self, job):
+        """实现测试替身的 fetch_detail 方法。
+
+        Args:
+            self: 当前测试类实例。
+            job: 被测职位数据。
+        """
         self.fetch_calls += 1
         return job
 
 
 def test_short_description_triggers_detail_fetch(tmp_cfg, tmp_profile, tmp_path):
+    """验证 short description triggers detail fetch 的预期行为。
+
+    Args:
+        tmp_cfg: 临时项目加载出的应用配置。
+        tmp_profile: 临时项目加载出的候选人简历。
+        tmp_path: pytest 提供的临时目录路径。
+    """
     jobs = {
         "jobs": [
             {

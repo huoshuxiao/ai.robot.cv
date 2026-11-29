@@ -1,3 +1,5 @@
+"""在本地模拟职位筛选和模板招呼语，不访问招聘平台。"""
+
 from __future__ import annotations
 
 import re
@@ -13,6 +15,13 @@ from .storage import Storage, iso, now_local
 
 
 def _norm(value: Any) -> str:
+    """去除空白并忽略大小写，用于公司和职位去重比较。
+
+    Args:
+        value: 待校验或转换的原始值。
+
+    Returns:
+        统一空白和大小写后的去重键。"""
     return re.sub(r"\s+", "", str(value or "")).casefold()
 
 
@@ -25,6 +34,19 @@ def simulate_jobs(
     window_days: int | None = None,
     platform_name: str = "boss",
 ) -> dict[str, Any]:
+    """对给定职位执行本地筛选和限额模拟，不写入发送状态。
+
+    Args:
+        cfg: 完整项目配置。
+        profile: 候选人简历档案。
+        storage: SQLite 台账对象。
+        jobs: 待模拟筛选的职位列表。
+        limit: 模拟选择上限；为 None 时使用平台每轮配置。
+        window_days: 模拟去重窗口；为 None 时使用全局配置。
+        platform_name: 模拟使用的平台名称。
+
+    Returns:
+        包含入选、跳过、配额和模拟标记的结果字典。"""
     pc = cfg.platform(platform_name)
     window = window_days if window_days is not None else cfg.defaults.dedupe_window_days
     run_limit = pc.limit_per_run if limit is None else max(0, int(limit))
@@ -34,6 +56,13 @@ def simulate_jobs(
     batch_keys: set[tuple[str, str]] = set()
 
     def skip(job: Job, reason: str, score: int = 0, risks: list[str] | None = None) -> None:
+        """将模拟跳过的职位及原因追加到结果列表。
+
+        Args:
+            job: 待搜索、补充或发送的职位。
+            reason: 拒绝、重问或跳过原因。
+            score: 职位评分。
+            risks: 与跳过职位关联的风险说明。"""
         skipped.append(
             {
                 "job_id": job.job_id,
@@ -118,6 +147,14 @@ def simulate_jobs(
 
 
 def write_simulation(cfg: Config, result: dict[str, Any]) -> str:
+    """将模拟结果写入 reports 同级 simulations 目录并返回路径。
+
+    Args:
+        cfg: 完整项目配置。
+        result: 待写入的模拟结果字典。
+
+    Returns:
+        写入的模拟 JSON 文件路径。"""
     out_dir = cfg.storage.reports_dir.parent / "simulations"
     out_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")

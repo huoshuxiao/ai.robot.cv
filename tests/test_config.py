@@ -1,3 +1,5 @@
+"""验证应用配置、搜索条件、AI 提供方与简历加载及校验规则。"""
+
 from __future__ import annotations
 
 import re
@@ -14,12 +16,22 @@ def _goal_section(text: str, heading: str) -> str:
     `AGENTS.md` 把「地区／数量」降到了 `###` 三级（上一版目标文档是 `##` 二级），
     切标题必须同时认 `##` 和 `###`——只按 `\n## ` 切会把后面几个 `###` 小节一起吃进来，
     于是城市集合里混进 `BOSS`、`3` 这种噪声，`⊆` 断言会绿着变松（等于没守）。
+
+    Args:
+        text: 待解析或待校验的文本。
+        heading: 配置小节标题。
     """
     body = re.split(r"\n#{2,3} ", text.split(heading, 1)[1], maxsplit=1)[0]
     return re.sub(r"<!--.*?-->", "", body, flags=re.S)
 
 
 def test_goal_alignment(cfg, profile):
+    """验证 goal alignment 的预期行为。
+
+    Args:
+        cfg: 已加载的应用配置。
+        profile: 用于匹配与提示词生成的候选人简历。
+    """
     goal = (cfg.root / "AGENTS.md").read_text(encoding="utf-8")
     goal_cities = {
         match.group(1).strip()
@@ -55,10 +67,21 @@ def test_goal_alignment(cfg, profile):
 
 
 def test_navigation_interval_defaults_and_validation(cfg, mutate_cfg):
+    """验证 navigation interval defaults and validation 的预期行为。
+
+    Args:
+        cfg: 已加载的应用配置。
+        mutate_cfg: 修改临时配置并返回重新加载结果的函数。
+    """
     assert cfg.defaults.min_navigation_interval_seconds == 2
     assert cfg.defaults.max_navigation_interval_seconds == 5
 
     def invalid(data):
+        """提供 invalid 辅助逻辑。
+
+        Args:
+            data: 待处理或待修改的数据对象。
+        """
         data["defaults"]["min_navigation_interval_seconds"] = 6
         data["defaults"]["max_navigation_interval_seconds"] = 5
 
@@ -67,6 +90,11 @@ def test_navigation_interval_defaults_and_validation(cfg, mutate_cfg):
 
 
 def test_single_city_backward_compat(project):
+    """验证 single city backward compat 的预期行为。
+
+    Args:
+        project: 复制配置与示例后得到的临时项目目录。
+    """
     path = project / "config" / "config.yaml"
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
     data["platforms"]["boss"].pop("cities", None)
@@ -79,11 +107,21 @@ def test_single_city_backward_compat(project):
 
 
 def test_reject_empty_cities(mutate_cfg):
+    """验证 reject empty cities 的预期行为。
+
+    Args:
+        mutate_cfg: 修改临时配置并返回重新加载结果的函数。
+    """
     with pytest.raises(ConfigError, match="cities"):
         mutate_cfg(lambda d: d["platforms"]["boss"].__setitem__("cities", []))
 
 
 def test_ai_ships_only_local_provider(cfg):
+    """验证 ai ships only local provider 的预期行为。
+
+    Args:
+        cfg: 已加载的应用配置。
+    """
     ai = cfg.ai
     assert ai.enabled
     assert ai.provider == "local"
@@ -110,9 +148,18 @@ def test_ai_ships_only_local_provider(cfg):
 
 
 def test_commented_providers_parse_when_put_back(mutate_cfg):
-    """注释只是从生效配置里撤下；解析器仍要能按老合同读回 online 与带专用提示词的第二个 provider。"""
+    """注释只是从生效配置里撤下；解析器仍要能按老合同读回 online 与带专用提示词的第二个 provider。
+
+    Args:
+        mutate_cfg: 修改临时配置并返回重新加载结果的函数。
+    """
 
     def mutate(data):
+        """提供 mutate 辅助逻辑。
+
+        Args:
+            data: 待处理或待修改的数据对象。
+        """
         data["ai"]["providers"]["online"] = {
             "enabled": False,
             "type": "openai",
@@ -141,11 +188,21 @@ def test_commented_providers_parse_when_put_back(mutate_cfg):
 
 
 def test_search_salary_floor_k_shipped(cfg):
+    """验证 search salary floor k shipped 的预期行为。
+
+    Args:
+        cfg: 已加载的应用配置。
+    """
     assert cfg.search.salary_range_k == (13, 26)
     assert cfg.search.salary_floor_k == 12
 
 
 def test_search_salary_floor_k_absent_keeps_old_behaviour(project):
+    """验证 search salary floor k absent keeps old behaviour 的预期行为。
+
+    Args:
+        project: 复制配置与示例后得到的临时项目目录。
+    """
     path = project / "config" / "config.yaml"
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
     data["search"].pop("salary_floor_k", None)
@@ -154,11 +211,21 @@ def test_search_salary_floor_k_absent_keeps_old_behaviour(project):
 
 
 def test_reject_salary_floor_below_one(mutate_cfg):
+    """验证 reject salary floor below one 的预期行为。
+
+    Args:
+        mutate_cfg: 修改临时配置并返回重新加载结果的函数。
+    """
     with pytest.raises(ConfigError, match="salary_floor_k"):
         mutate_cfg(lambda d: d["search"].__setitem__("salary_floor_k", 0))
 
 
 def test_ai_defaults_when_flags_omitted(project):
+    """验证 ai defaults when flags omitted 的预期行为。
+
+    Args:
+        project: 复制配置与示例后得到的临时项目目录。
+    """
     path = project / "config" / "config.yaml"
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
     data["ai"].pop("provider", None)
@@ -182,7 +249,17 @@ ONLINE_BLOCK = {
 
 
 def test_reject_fallback_to_disabled_provider(mutate_cfg):
+    """验证 reject fallback to disabled provider 的预期行为。
+
+    Args:
+        mutate_cfg: 修改临时配置并返回重新加载结果的函数。
+    """
     def mutate(data):
+        """提供 mutate 辅助逻辑。
+
+        Args:
+            data: 待处理或待修改的数据对象。
+        """
         data["ai"]["providers"]["online"] = dict(ONLINE_BLOCK)
         data["ai"]["fallback"] = "online"
 
@@ -191,17 +268,37 @@ def test_reject_fallback_to_disabled_provider(mutate_cfg):
 
 
 def test_reject_unknown_ai_provider(mutate_cfg):
+    """验证 reject unknown ai provider 的预期行为。
+
+    Args:
+        mutate_cfg: 修改临时配置并返回重新加载结果的函数。
+    """
     with pytest.raises(ConfigError, match="provider"):
         mutate_cfg(lambda d: d["ai"].__setitem__("provider", "nope"))
 
 
 def test_reject_unknown_ai_fallback(mutate_cfg):
+    """验证 reject unknown ai fallback 的预期行为。
+
+    Args:
+        mutate_cfg: 修改临时配置并返回重新加载结果的函数。
+    """
     with pytest.raises(ConfigError, match="fallback"):
         mutate_cfg(lambda d: d["ai"].__setitem__("fallback", "nope"))
 
 
 def test_reject_online_provider_without_key_env(mutate_cfg):
+    """验证 reject online provider without key env 的预期行为。
+
+    Args:
+        mutate_cfg: 修改临时配置并返回重新加载结果的函数。
+    """
     def mutate(data):
+        """提供 mutate 辅助逻辑。
+
+        Args:
+            data: 待处理或待修改的数据对象。
+        """
         data["ai"]["providers"]["online"] = dict(ONLINE_BLOCK, api_key_env="")
 
     with pytest.raises(ConfigError, match="api_key_env"):
@@ -209,7 +306,17 @@ def test_reject_online_provider_without_key_env(mutate_cfg):
 
 
 def test_reject_bad_ai_provider_type(mutate_cfg):
+    """验证 reject bad ai provider type 的预期行为。
+
+    Args:
+        mutate_cfg: 修改临时配置并返回重新加载结果的函数。
+    """
     def mutate(data):
+        """提供 mutate 辅助逻辑。
+
+        Args:
+            data: 待处理或待修改的数据对象。
+        """
         data["ai"]["providers"]["local"]["type"] = "foo"
 
     with pytest.raises(ConfigError, match="type"):
@@ -217,6 +324,11 @@ def test_reject_bad_ai_provider_type(mutate_cfg):
 
 
 def test_legacy_flat_ai_config_still_loads(project):
+    """验证 legacy flat ai config still loads 的预期行为。
+
+    Args:
+        project: 复制配置与示例后得到的临时项目目录。
+    """
     path = project / "config" / "config.yaml"
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
     data["ai"] = {
@@ -238,6 +350,12 @@ def test_legacy_flat_ai_config_still_loads(project):
 
 
 def test_relative_paths_resolve_against_project_root(tmp_cfg, project):
+    """验证 relative paths resolve against project root 的预期行为。
+
+    Args:
+        tmp_cfg: 临时项目加载出的应用配置。
+        project: 复制配置与示例后得到的临时项目目录。
+    """
     assert tmp_cfg.storage.db == (project / "data" / "jobbot.sqlite3").resolve()
     assert tmp_cfg.platform("boss").selectors == (
         project / "config" / "selectors.boss.yaml"
@@ -245,12 +363,27 @@ def test_relative_paths_resolve_against_project_root(tmp_cfg, project):
 
 
 def test_reject_zero_run_limit(mutate_cfg):
+    """验证 reject zero run limit 的预期行为。
+
+    Args:
+        mutate_cfg: 修改临时配置并返回重新加载结果的函数。
+    """
     with pytest.raises(ConfigError, match="limit_per_run"):
         mutate_cfg(lambda d: d["platforms"]["boss"].__setitem__("limit_per_run", 0))
 
 
 def test_reject_unimplemented_platform(mutate_cfg):
+    """验证 reject unimplemented platform 的预期行为。
+
+    Args:
+        mutate_cfg: 修改临时配置并返回重新加载结果的函数。
+    """
     def mutate(data):
+        """提供 mutate 辅助逻辑。
+
+        Args:
+            data: 待处理或待修改的数据对象。
+        """
         data["platforms"]["futurejob"] = {"enabled": True, "city": "大连", "city_code": "1"}
 
     with pytest.raises(ConfigError, match="尚未实现"):
@@ -258,7 +391,17 @@ def test_reject_unimplemented_platform(mutate_cfg):
 
 
 def test_disabled_reserved_platform_is_allowed(mutate_cfg):
+    """验证 disabled reserved platform is allowed 的预期行为。
+
+    Args:
+        mutate_cfg: 修改临时配置并返回重新加载结果的函数。
+    """
     def mutate(data):
+        """提供 mutate 辅助逻辑。
+
+        Args:
+            data: 待处理或待修改的数据对象。
+        """
         data["platforms"]["51job"] = {"enabled": False, "city": "大连", "city_code": "1"}
 
     cfg = mutate_cfg(mutate)
@@ -267,12 +410,27 @@ def test_disabled_reserved_platform_is_allowed(mutate_cfg):
 
 
 def test_reject_empty_keywords(mutate_cfg):
+    """验证 reject empty keywords 的预期行为。
+
+    Args:
+        mutate_cfg: 修改临时配置并返回重新加载结果的函数。
+    """
     with pytest.raises(ConfigError, match="keywords"):
         mutate_cfg(lambda d: d["search"].__setitem__("keywords", []))
 
 
 def test_reject_interval_order(mutate_cfg):
+    """验证 reject interval order 的预期行为。
+
+    Args:
+        mutate_cfg: 修改临时配置并返回重新加载结果的函数。
+    """
     def mutate(data):
+        """提供 mutate 辅助逻辑。
+
+        Args:
+            data: 待处理或待修改的数据对象。
+        """
         data["defaults"]["min_interval_seconds"] = 60
         data["defaults"]["max_interval_seconds"] = 10
 
@@ -281,12 +439,27 @@ def test_reject_interval_order(mutate_cfg):
 
 
 def test_reject_score_above_100(mutate_cfg):
+    """验证 reject score above 100 的预期行为。
+
+    Args:
+        mutate_cfg: 修改临时配置并返回重新加载结果的函数。
+    """
     with pytest.raises(ConfigError, match="min_score"):
         mutate_cfg(lambda d: d["defaults"].__setitem__("min_score", 101))
 
 
 def test_reject_enabled_platform_without_city(mutate_cfg):
+    """验证 reject enabled platform without city 的预期行为。
+
+    Args:
+        mutate_cfg: 修改临时配置并返回重新加载结果的函数。
+    """
     def mutate(data):
+        """提供 mutate 辅助逻辑。
+
+        Args:
+            data: 待处理或待修改的数据对象。
+        """
         boss = data["platforms"]["boss"]
         boss.pop("cities", None)
         boss["city"] = ""
@@ -297,6 +470,12 @@ def test_reject_enabled_platform_without_city(mutate_cfg):
 
 
 def test_profile_requires_core_skills(project, tmp_cfg):
+    """验证 profile requires core skills 的预期行为。
+
+    Args:
+        project: 复制配置与示例后得到的临时项目目录。
+        tmp_cfg: 临时项目加载出的应用配置。
+    """
     path = project / "config" / "profile.yaml"
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
     data["skills"]["core"] = []
@@ -306,6 +485,11 @@ def test_profile_requires_core_skills(project, tmp_cfg):
 
 
 def test_profile_supplement_is_loaded(profile):
+    """验证 profile supplement is loaded 的预期行为。
+
+    Args:
+        profile: 用于匹配与提示词生成的候选人简历。
+    """
     assert profile.education["note"] == (
         "非全日制专科/本科，学信网可查，有毕业证无学位证。"
         "学历有要求时硬拦，全日制/统招 不投递简历"
@@ -315,6 +499,11 @@ def test_profile_supplement_is_loaded(profile):
 
 
 def test_profile_weaknesses_is_loaded(profile):
+    """验证 profile weaknesses is loaded 的预期行为。
+
+    Args:
+        profile: 用于匹配与提示词生成的候选人简历。
+    """
     assert len(profile.weaknesses) == 3
     joined = "".join(profile.weaknesses)
     for axis in ("年龄", "学历", "外语"):
@@ -322,7 +511,12 @@ def test_profile_weaknesses_is_loaded(profile):
 
 
 def test_weaknesses_match_the_supplement_doc(root, profile):
-    """assets/简历补充.md「## 劣势」每加一条，profile.weaknesses 必须同步加一条。"""
+    """assets/简历补充.md「## 劣势」每加一条，profile.weaknesses 必须同步加一条。
+
+    Args:
+        root: 仓库根目录或测试指定的根路径。
+        profile: 用于匹配与提示词生成的候选人简历。
+    """
     text = (root / "assets" / "简历补充.md").read_text(encoding="utf-8")
     lines = text.splitlines()
     start = next((i for i, line in enumerate(lines) if line.strip() == "## 劣势"), None)
@@ -337,7 +531,12 @@ def test_weaknesses_match_the_supplement_doc(root, profile):
 
 
 def test_extension_profile_carries_the_same_weaknesses(root, profile):
-    """扩展里的 profile.js 是 YAML 的第二份副本，改档案不同步就报红。"""
+    """扩展里的 profile.js 是 YAML 的第二份副本，改档案不同步就报红。
+
+    Args:
+        root: 仓库根目录或测试指定的根路径。
+        profile: 用于匹配与提示词生成的候选人简历。
+    """
     js = (root / "extension" / "profile.js").read_text(encoding="utf-8")
     assert "weaknesses:" in js
     assert f'note: "{profile.education["note"]}"' in js
@@ -346,24 +545,42 @@ def test_extension_profile_carries_the_same_weaknesses(root, profile):
 
 
 def test_missing_config_file(tmp_path):
+    """验证 missing config file 的预期行为。
+
+    Args:
+        tmp_path: pytest 提供的临时目录路径。
+    """
     with pytest.raises(ConfigError, match="不存在"):
         load_config(tmp_path / "nope.yaml")
 
 
 def test_reject_greeting_floor_not_below_ceiling(mutate_cfg):
+    """验证 reject greeting floor not below ceiling 的预期行为。
+
+    Args:
+        mutate_cfg: 修改临时配置并返回重新加载结果的函数。
+    """
     with pytest.raises(ConfigError, match="min_greeting_chars"):
         mutate_cfg(lambda d: d["ai"].__setitem__("min_greeting_chars", 200))
 
 
 def test_plan_filters_come_from_yaml(cfg):
-    """这两条以前只写在扩展里、配置管不到；现在必须能从 YAML 读到。"""
+    """这两条以前只写在扩展里、配置管不到；现在必须能从 YAML 读到。
+
+    Args:
+        cfg: 已加载的应用配置。
+    """
     assert cfg.search.exclude_title
     assert cfg.search.title_keywords
     assert "大模型" in cfg.search.exclude_title
 
 
 def test_plan_filter_defaults_come_from_config(mutate_cfg):
-    """YAML 删掉这两条时由配置层补默认，并由 plan-url 显式传给扩展。"""
+    """YAML 删掉这两条时由配置层补默认，并由 plan-url 显式传给扩展。
+
+    Args:
+        mutate_cfg: 修改临时配置并返回重新加载结果的函数。
+    """
     from urllib.parse import parse_qs, unquote
 
     from jobbot.cli import build_plan_url
@@ -380,7 +597,11 @@ def test_plan_filter_defaults_come_from_config(mutate_cfg):
 
 
 def test_exclude_keywords_in_jd_ships_and_parses(cfg):
-    """生产配置现读：工作地/身份那六个词进了正文匹配档，岗位/行业类词（销售、保险…）没有。"""
+    """生产配置现读：工作地/身份那六个词进了正文匹配档，岗位/行业类词（销售、保险…）没有。
+
+    Args:
+        cfg: 已加载的应用配置。
+    """
     got = set(cfg.search.exclude_keywords_in_jd)
     assert {"长期驻外", "驻日本", "赴日", "实习", "在校", "应届"} <= got
     assert not ({"销售", "保险", "教育", "培训讲师", "房产中介"} & got)
@@ -388,15 +609,30 @@ def test_exclude_keywords_in_jd_ships_and_parses(cfg):
 
 
 def test_exclude_keywords_in_jd_can_be_narrowed(mutate_cfg):
+    """验证 exclude keywords in jd can be narrowed 的预期行为。
+
+    Args:
+        mutate_cfg: 修改临时配置并返回重新加载结果的函数。
+    """
     cfg = mutate_cfg(lambda d: d["search"].__setitem__("exclude_keywords_in_jd", ["长期驻外"]))
     assert cfg.search.exclude_keywords_in_jd == ("长期驻外",)
 
 
 def test_excluded_companies_ship_and_parse(cfg):
+    """验证 excluded companies ship and parse 的预期行为。
+
+    Args:
+        cfg: 已加载的应用配置。
+    """
     assert "科锐国际" in cfg.search.exclude_companies
 
 
 def test_excluded_companies_default_empty_and_strip_values(mutate_cfg):
+    """验证 excluded companies default empty and strip values 的预期行为。
+
+    Args:
+        mutate_cfg: 修改临时配置并返回重新加载结果的函数。
+    """
     missing = mutate_cfg(lambda d: d["search"].pop("exclude_companies", None))
     assert missing.search.exclude_companies == ()
     configured = mutate_cfg(

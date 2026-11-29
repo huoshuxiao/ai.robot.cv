@@ -1,3 +1,5 @@
+"""定义配置与简历数据模型，并负责 YAML 加载、校验和路径解析。"""
+
 from __future__ import annotations
 
 import os
@@ -16,6 +18,14 @@ class ConfigError(Exception):
 
 @dataclass(frozen=True)
 class StorageConfig:
+    """保存数据库、计划、日报、调试目录和判定流水路径。
+
+    Attributes:
+        db: SQLite 数据库路径。
+        plans_dir: 投递计划目录。
+        reports_dir: 日报目录。
+        debug_dir: 调试现场目录。
+        verdicts: 判定流水 JSONL 路径。"""
     db: Path
     plans_dir: Path
     reports_dir: Path
@@ -26,6 +36,19 @@ class StorageConfig:
 
 @dataclass(frozen=True)
 class DefaultsConfig:
+    """保存投递限额、评分阈值、随机间隔、浏览器和去重默认值。
+
+    Attributes:
+        limit_per_run: 每轮最大投递数量。
+        limit_per_day: 每日最大投递数量。
+        min_score: 最低通过分数。
+        min_interval_seconds: 动作随机间隔最小秒数。
+        max_interval_seconds: 动作随机间隔最大秒数。
+        min_navigation_interval_seconds: 导航随机间隔最小秒数。
+        max_navigation_interval_seconds: 导航随机间隔最大秒数。
+        headless: 是否无头运行浏览器。
+        page_timeout_seconds: 页面操作超时秒数。
+        dedupe_window_days: 同公司同职位去重天数。"""
     limit_per_run: int = 5
     limit_per_day: int = 5
     min_score: int = 60
@@ -40,6 +63,21 @@ class DefaultsConfig:
 
 @dataclass(frozen=True)
 class SearchConfig:
+    """保存搜索关键词、薪资、地区、标题及排除规则。
+
+    Attributes:
+        keywords: 搜索关键词。
+        exclude_keywords: 岗位身份字段排除词。
+        salary_range_k: 期望薪资范围，单位 K。
+        max_pages: 每个城市和关键词的最大搜索页数。
+        job_types: 允许的岗位类型。
+        salary_floor_k: 可接受薪资下限调整值。
+        salary_floor_non_local_k: 非本地城市的最低薪资 K。
+        local_city: 本地城市名称。
+        exclude_title: 标题排除词。
+        title_keywords: 目标岗位标题关键词。
+        exclude_keywords_in_jd: 额外在职位正文中匹配的排除词。
+        exclude_companies: 公司排除词。"""
     keywords: tuple[str, ...]
     exclude_keywords: tuple[str, ...]
     salary_range_k: tuple[int, int]
@@ -57,6 +95,22 @@ class SearchConfig:
 
 @dataclass(frozen=True)
 class AIProviderConfig:
+    """保存单个 AI provider 的协议、模型、认证和生成参数。
+
+    Attributes:
+        name: provider 名称。
+        type: provider 协议类型。
+        enabled: 是否启用。
+        base_url: 模型服务基础 URL。
+        model: 模型名称。
+        api_key_env: 保存 API Key 的环境变量名。
+        timeout_seconds: 请求超时秒数。
+        keep_alive: Ollama 模型驻留时长。
+        num_ctx: Ollama 上下文窗口大小。
+        thinking_budget: Ollama 思考 token 预算。
+        think: 是否启用模型思考。
+        score_prompt: 替换默认精排系统提示词的文本。
+        greeting_prompt: 替换默认招呼语系统提示词的文本。"""
     name: str
     type: str = "openai"
     enabled: bool = True
@@ -74,6 +128,10 @@ class AIProviderConfig:
 
 
 def _default_ai_providers() -> dict[str, AIProviderConfig]:
+    """创建默认在线 AI provider 配置。
+
+    Returns:
+        默认 provider 名称到配置的映射。"""
     return {
         "online": AIProviderConfig(
             name="online",
@@ -88,6 +146,17 @@ def _default_ai_providers() -> dict[str, AIProviderConfig]:
 
 @dataclass(frozen=True)
 class AIConfig:
+    """保存 AI 总开关、provider 选择、回退和招呼语字数配置。
+
+    Attributes:
+        enabled: 是否启用。
+        provider: provider 名称。
+        scoring_provider: 单独使用的精排 provider 名称。
+        fallback: 主 provider 不可用时使用的回退 provider。
+        providers: provider 名称到配置的映射。
+        max_greeting_chars: 招呼语最大字符数。
+        min_greeting_chars: 招呼语最小字符数。
+        use_for_scoring: 是否启用 AI 精排。"""
     enabled: bool = True
     provider: str = "online"
     scoring_provider: str | None = None
@@ -98,6 +167,16 @@ class AIConfig:
     use_for_scoring: bool = True
 
     def provider_config(self, name: str | None = None) -> AIProviderConfig:
+        """按名称返回 provider 配置，未配置时抛出配置错误。
+
+        Args:
+            name: provider 名称；为 None 时使用当前选择。
+
+        Returns:
+            指定 provider 的配置对象。
+
+        Raises:
+            ConfigError: provider 名称不存在。"""
         target = name or self.provider
         if target not in self.providers:
             raise ConfigError(f"未知 AI provider：{target}；已配置：{', '.join(self.providers) or '无'}")
@@ -105,24 +184,55 @@ class AIConfig:
 
     @property
     def scoring_provider_name(self) -> str:
+        """返回精排 provider 名称，未单独配置时沿用主 provider。
+
+        Returns:
+            精排 provider 名称。"""
         return self.scoring_provider or self.provider
 
     def scoring_provider_config(self) -> AIProviderConfig:
+        """返回精排 provider 的配置对象。
+
+        Returns:
+            精排 provider 配置对象。"""
         return self.provider_config(self.scoring_provider_name)
 
     @property
     def selected_provider(self) -> AIProviderConfig:
+        """返回当前主 provider 的配置对象。
+
+        Returns:
+            主 provider 配置对象。"""
         return self.provider_config()
 
 
 @dataclass(frozen=True)
 class CityConfig:
+    """保存平台搜索使用的城市名称和平台代码。
+
+    Attributes:
+        name: 城市名称。
+        code: 平台城市代码。"""
     name: str
     code: str
 
 
 @dataclass(frozen=True)
 class PlatformConfig:
+    """保存单个招聘平台的启用状态、城市、限额和浏览器配置。
+
+    Attributes:
+        name: 平台名称。
+        enabled: 是否启用。
+        city: 默认城市名称。
+        city_code: 默认城市平台代码。
+        cities: 显式搜索城市列表。
+        limit_per_run: 每轮最大投递数量。
+        limit_per_day: 每日最大投递数量。
+        selectors: 平台选择器 YAML 路径。
+        user_data_dir: 浏览器持久化用户目录。
+        locale: 浏览器页面语言。
+        extra: 平台原始扩展配置。"""
     name: str
     enabled: bool
     city: str = ""
@@ -137,6 +247,10 @@ class PlatformConfig:
 
     @property
     def search_cities(self) -> tuple[CityConfig, ...]:
+        """返回显式城市列表，或由单城市配置构造的列表。
+
+        Returns:
+            平台搜索城市元组，可能为空。"""
         if self.cities:
             return self.cities
         if self.city and self.city_code:
@@ -146,6 +260,26 @@ class PlatformConfig:
 
 @dataclass(frozen=True)
 class Profile:
+    """保存候选人简历档案及其评分和招呼语所需字段。
+
+    Attributes:
+        name: 候选人姓名。
+        gender: 性别。
+        age: 年龄。
+        location: 所在城市。
+        email: 联系邮箱。
+        years_experience: 从业年限。
+        target_title: 目标岗位名称。
+        expected_salary_k: 期望薪资范围，单位 K。
+        skills_core: 核心技能。
+        skills_familiar: 熟悉技能。
+        summary: 个人简介。
+        highlights: 档案亮点。
+        education: 教育经历字典。
+        experiences: 工作经历字典序列。
+        greeting_style: 招呼语写作风格。
+        raw: 原始简历 YAML 数据。
+        weaknesses: 年龄、学历或外语等劣势说明。"""
     name: str
     gender: str
     age: int
@@ -167,11 +301,27 @@ class Profile:
 
     @property
     def all_skills(self) -> tuple[str, ...]:
+        """返回按顺序去重的核心与熟悉技能列表。
+
+        Returns:
+            去重后的技能元组。"""
         return tuple(dict.fromkeys((*self.skills_core, *self.skills_familiar)))
 
 
 @dataclass(frozen=True)
 class Config:
+    """聚合配置路径、存储、搜索、AI、平台和原始 YAML 数据。
+
+    Attributes:
+        path: 主配置文件路径。
+        root: 项目根目录。
+        profile_path: 简历档案路径。
+        storage: 存储路径配置。
+        defaults: 默认行为配置。
+        search: 职位搜索配置。
+        ai: AI 配置。
+        platforms: 平台名称到配置的映射。
+        raw: 原始主配置 YAML 数据。"""
     path: Path
     root: Path
     profile_path: Path
@@ -183,9 +333,23 @@ class Config:
     raw: dict[str, Any]
 
     def enabled_platforms(self) -> list[str]:
+        """按配置顺序返回已启用平台名称。
+
+        Returns:
+            已启用平台名称列表。"""
         return [name for name, p in self.platforms.items() if p.enabled]
 
     def platform(self, name: str | None = None) -> PlatformConfig:
+        """返回指定平台；未指定时返回首个启用平台。
+
+        Args:
+            name: 平台名称；为 None 时返回首个启用平台。
+
+        Returns:
+            指定或首个启用的 PlatformConfig。
+
+        Raises:
+            ConfigError: 平台不存在或没有任何启用平台。"""
         if name:
             if name not in self.platforms:
                 raise ConfigError(f"未知平台：{name}；已配置：{', '.join(self.platforms) or '无'}")
@@ -197,18 +361,53 @@ class Config:
 
 
 def _mapping(value: Any, label: str) -> dict[str, Any]:
+    """校验并返回一个映射类型配置值。
+
+    Args:
+        value: 待校验或转换的原始值。
+        label: 用于错误提示的配置路径标签。
+
+    Returns:
+        原映射对象。
+
+    Raises:
+        ConfigError: 值不是映射。"""
     if not isinstance(value, dict):
         raise ConfigError(f"{label} 必须是映射（键值对）")
     return value
 
 
 def _list(value: Any, label: str) -> list[Any]:
+    """校验并返回一个列表类型配置值。
+
+    Args:
+        value: 待校验或转换的原始值。
+        label: 用于错误提示的配置路径标签。
+
+    Returns:
+        原列表对象。
+
+    Raises:
+        ConfigError: 值不是列表。"""
     if not isinstance(value, list):
         raise ConfigError(f"{label} 必须是列表")
     return value
 
 
 def _str(data: dict[str, Any], key: str, label: str, default: str | None = None) -> str:
+    """读取并校验非空字符串配置项。
+
+    Args:
+        data: 待校验、转换或保存的字典数据。
+        key: 配置字典中的键名。
+        label: 用于错误提示的配置路径标签。
+        default: 配置缺失时使用的默认值。
+
+    Returns:
+        去除首尾空白后的字符串。
+
+    Raises:
+        ConfigError: 值不是非空字符串。"""
     value = data.get(key, default)
     if not isinstance(value, str) or not value.strip():
         raise ConfigError(f"{label}.{key} 必须是非空字符串")
@@ -216,6 +415,20 @@ def _str(data: dict[str, Any], key: str, label: str, default: str | None = None)
 
 
 def _int(data: dict[str, Any], key: str, label: str, default: int | None = None, minimum: int | None = None) -> int:
+    """读取并校验整数配置项及可选最小值。
+
+    Args:
+        data: 待校验、转换或保存的字典数据。
+        key: 配置字典中的键名。
+        label: 用于错误提示的配置路径标签。
+        default: 配置缺失时使用的默认值。
+        minimum: 配置允许的最小值。
+
+    Returns:
+        校验后的整数。
+
+    Raises:
+        ConfigError: 值不是整数或低于最小值。"""
     value = data.get(key, default)
     if isinstance(value, bool) or not isinstance(value, int):
         raise ConfigError(f"{label}.{key} 必须是整数")
@@ -225,6 +438,20 @@ def _int(data: dict[str, Any], key: str, label: str, default: int | None = None,
 
 
 def _float(data: dict[str, Any], key: str, label: str, default: float, minimum: float | None = None) -> float:
+    """读取并校验数值配置项及可选最小值。
+
+    Args:
+        data: 待校验、转换或保存的字典数据。
+        key: 配置字典中的键名。
+        label: 用于错误提示的配置路径标签。
+        default: 配置缺失时使用的默认值。
+        minimum: 配置允许的最小值。
+
+    Returns:
+        校验后的浮点数。
+
+    Raises:
+        ConfigError: 值不是数字或低于最小值。"""
     value = data.get(key, default)
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ConfigError(f"{label}.{key} 必须是数字")
@@ -235,6 +462,19 @@ def _float(data: dict[str, Any], key: str, label: str, default: float, minimum: 
 
 
 def _bool(data: dict[str, Any], key: str, label: str, default: bool) -> bool:
+    """读取并校验布尔配置项。
+
+    Args:
+        data: 待校验、转换或保存的字典数据。
+        key: 配置字典中的键名。
+        label: 用于错误提示的配置路径标签。
+        default: 配置缺失时使用的默认值。
+
+    Returns:
+        校验后的布尔值。
+
+    Raises:
+        ConfigError: 值不是布尔值。"""
     value = data.get(key, default)
     if not isinstance(value, bool):
         raise ConfigError(f"{label}.{key} 必须是 true/false")
@@ -242,15 +482,41 @@ def _bool(data: dict[str, Any], key: str, label: str, default: bool) -> bool:
 
 
 def _resolve(base: Path, value: str) -> Path:
+    """展开用户目录并将相对路径解析到指定根目录。
+
+    Args:
+        base: 相对路径的解析根目录。
+        value: 待校验或转换的原始值。
+
+    Returns:
+        展开并绝对化后的 Path。"""
     p = Path(os.path.expanduser(value))
     return p if p.is_absolute() else (base / p).resolve()
 
 
 def _project_root(config_path: Path) -> Path:
+    """根据配置文件位置推断项目根目录。
+
+    Args:
+        config_path: 主配置文件路径。
+
+    Returns:
+        推断出的项目根目录。"""
     return config_path.parent.parent if config_path.parent.name == "config" else config_path.parent
 
 
 def _load_yaml(path: Path, label: str) -> dict[str, Any]:
+    """读取 YAML 文件并校验其顶层内容为非空映射。
+
+    Args:
+        path: 文件或目录路径。
+        label: 用于错误提示的配置路径标签。
+
+    Returns:
+        YAML 顶层映射。
+
+    Raises:
+        ConfigError: 文件不存在、为空、YAML 非法或顶层不是映射。"""
     if not path.exists():
         raise ConfigError(f"{label} 不存在：{path}")
     try:
@@ -263,6 +529,16 @@ def _load_yaml(path: Path, label: str) -> dict[str, Any]:
 
 
 def load_profile(path: Path) -> Profile:
+    """加载并校验候选人简历 YAML，返回档案模型。
+
+    Args:
+        path: 文件或目录路径。
+
+    Returns:
+        校验后的 Profile。
+
+    Raises:
+        ConfigError: 简历字段缺失、类型错误或取值不合法。"""
     data = _load_yaml(path, "简历档案")
     for key in ("name", "location", "email", "target_title", "summary"):
         _str(data, key, "profile")
@@ -319,6 +595,16 @@ def load_profile(path: Path) -> Profile:
 
 
 def _parse_search(data: dict[str, Any]) -> SearchConfig:
+    """解析搜索配置并构造 SearchConfig。
+
+    Args:
+        data: 待校验、转换或保存的字典数据。
+
+    Returns:
+        SearchConfig 对象。
+
+    Raises:
+        ConfigError: 搜索字段缺失或取值不合法。"""
     raw = _mapping(data.get("search"), "config.search")
     keywords = tuple(str(x).strip() for x in _list(raw.get("keywords"), "config.search.keywords") if str(x).strip())
     if not keywords:
@@ -387,6 +673,17 @@ def _parse_search(data: dict[str, Any]) -> SearchConfig:
 
 
 def _parse_ai_provider(name: str, value: Any) -> AIProviderConfig:
+    """解析单个 AI provider 配置并校验协议与认证要求。
+
+    Args:
+        name: provider 名称；为 None 时使用当前选择。
+        value: 待校验或转换的原始值。
+
+    Returns:
+        AIProviderConfig 对象。
+
+    Raises:
+        ConfigError: provider 协议、认证或参数不合法。"""
     label = f"config.ai.providers.{name}"
     raw = _mapping(value, label)
     kind = str(raw.get("type", "openai")).strip().lower()
@@ -419,6 +716,16 @@ def _parse_ai_provider(name: str, value: Any) -> AIProviderConfig:
 
 
 def _parse_ai(data: dict[str, Any]) -> AIConfig:
+    """解析 AI 总配置、provider 列表、回退和精排选择。
+
+    Args:
+        data: 待校验、转换或保存的字典数据。
+
+    Returns:
+        AIConfig 对象。
+
+    Raises:
+        ConfigError: AI 总配置、字数关系或 provider 选择不合法。"""
     raw = _mapping(data.get("ai", {}), "config.ai")
     max_greeting = _int(raw, "max_greeting_chars", "config.ai", default=120, minimum=20)
     min_greeting = _int(raw, "min_greeting_chars", "config.ai", default=30, minimum=10)
@@ -510,6 +817,18 @@ def _parse_ai(data: dict[str, Any]) -> AIConfig:
 
 
 def _parse_platforms(data: dict[str, Any], defaults: DefaultsConfig, root: Path) -> dict[str, PlatformConfig]:
+    """解析全部平台配置并校验已启用平台的城市与实现状态。
+
+    Args:
+        data: 待校验、转换或保存的字典数据。
+        defaults: 默认行为与限额配置。
+        root: 执行选择器查询的根元素。
+
+    Returns:
+        平台名称到 PlatformConfig 的映射。
+
+    Raises:
+        ConfigError: 平台未实现、城市缺失或限额不合法。"""
     raw_platforms = _mapping(data.get("platforms"), "config.platforms")
     if not raw_platforms:
         raise ConfigError("config.platforms 至少配置一个平台")
@@ -563,6 +882,16 @@ def _parse_platforms(data: dict[str, Any], defaults: DefaultsConfig, root: Path)
 
 
 def load_config(path: str | Path = "config/config.yaml") -> Config:
+    """加载主配置与简历路径，返回完整 Config 对象。
+
+    Args:
+        path: 文件或目录路径。
+
+    Returns:
+        完整 Config 对象。
+
+    Raises:
+        ConfigError: 主配置、平台、路径或简历校验失败。"""
     config_path = Path(path).expanduser().resolve()
     data = _load_yaml(config_path, "配置文件")
     root = _project_root(config_path)

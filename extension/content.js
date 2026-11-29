@@ -1,3 +1,10 @@
+/**
+ * @file 职位页内容脚本：提取岗位、规则与 AI 评分、生成招呼语并执行自动计划、发送及预检。
+ */
+
+/**
+ * 初始化当前页面的扩展内容脚本。
+*/
 (function () {
   if (window.__jobbotLoaded) return;
   window.__jobbotLoaded = true;
@@ -6,7 +13,9 @@
   // 每一枚写进存储的状态都盖上「哪一版扩展写的」。没有这一枚，事后读到 `entryNavigatedFor` 缺失
   // 就分不开「这一场没触发那道闸」与「写它的扩展根本不认识这个字段」——E／F 两格一直卡在这上面。
   // `getManifest()` 在内容脚本里是同步可用的；取不到时留空串，不许让一次状态写盘整条抛出去。
-  const EXT_VERSION = (() => {
+  const EXT_VERSION = (/**
+    * 读取当前扩展版本号，读取失败时返回空串。
+    */ () => {
     try {
       return (chrome.runtime.getManifest && chrome.runtime.getManifest().version) || "";
     } catch (error) {
@@ -43,10 +52,35 @@
   let greetingEl = null;
   let logEl = null;
 
-  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  /**
+   * 等待指定毫秒数。
+   * @param {number} ms 等待毫秒数。
+  */
+  const sleep = (ms) => new Promise(/**
+    * 定义异步任务并由 Promise 通知完成。
+    * @param {Function} resolve Promise 成功回调。
+    */ (resolve) => setTimeout(resolve, ms));
+  /**
+   * 安全读取元素文本并压缩空白。
+   * @param {Element} el 目标 DOM 元素。
+  */
   const text = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
+  /**
+   * 在指定根节点中查询第一个匹配元素。
+   * @param {string} sel CSS 选择器。
+   * @param {Document|Element} [root=document] 查询根节点。
+  */
   const q = (sel, root = document) => root.querySelector(sel);
+  /**
+   * 在指定根节点中查询全部匹配元素。
+   * @param {string} sel CSS 选择器。
+   * @param {Document|Element} [root=document] 查询根节点。
+  */
   const qa = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+  /**
+   * 判断元素是否具有可见尺寸且未被样式隐藏。
+   * @param {Element} el 目标 DOM 元素。
+  */
   const visible = (el) => {
     if (!el) return false;
     const rect = el.getBoundingClientRect();
@@ -54,6 +88,9 @@
     return rect.width > 0 && rect.height > 0 && style.display !== "none" && style.visibility !== "hidden";
   };
 
+  /**
+   * 创建并初始化扩展控制面板。
+  */
   function ensurePanel() {
     if (panelEl && document.documentElement.contains(panelEl)) return;
     panelEl = document.createElement("div");
@@ -78,7 +115,9 @@
     greetingEl = q("#jb-greeting", panelEl);
     logEl = q("#jb-log", panelEl);
 
-    q("#jb-scan", panelEl).addEventListener("click", () => {
+    q("#jb-scan", panelEl).addEventListener("click", /**
+      * 处理 click 事件。
+      */ () => {
       const cards = qa(CARD);
       setStatus(`找到 ${cards.length} 个职位卡`);
       if (cards.length) {
@@ -86,14 +125,18 @@
         setJob(state.job);
       }
     });
-    q("#jb-ai", panelEl).addEventListener("click", async () => {
+    q("#jb-ai", panelEl).addEventListener("click", /**
+      * 处理 click 事件。
+      */ async () => {
       if (!state.job) {
         setStatus("请先扫描职位");
         return;
       }
       await makeGreeting(state.job);
     });
-    q("#jb-send", panelEl).addEventListener("click", async () => {
+    q("#jb-send", panelEl).addEventListener("click", /**
+      * 处理 click 事件。
+      */ async () => {
       if (!state.job || !state.greeting) {
         setStatus("缺少职位或招呼语");
         return;
@@ -105,28 +148,48 @@
     q("#jb-html", panelEl).addEventListener("click", downloadHtml);
   }
 
+  /**
+   * 更新面板状态文本并写入控制台。
+   * @param {string} message 状态或日志文本。
+  */
   function setStatus(message) {
     ensurePanel();
     statusEl.textContent = message;
     console.log("[jobbot]", message);
   }
 
+  /**
+   * 向面板日志区追加一条带时间的记录。
+   * @param {string} message 状态或日志文本。
+  */
   function log(message) {
     ensurePanel();
     logEl.textContent += `${new Date().toLocaleTimeString()} ${message}\n`;
     logEl.scrollTop = logEl.scrollHeight;
   }
 
+  /**
+   * 更新面板中的当前岗位摘要。
+   * @param {object} job 岗位信息。
+  */
   function setJob(job) {
     ensurePanel();
     jobEl.textContent = job ? `${job.title} · ${job.company} · ${job.salary}` : "";
   }
 
+  /**
+   * 更新面板中的招呼语输入框。
+   * @param {string} greeting 招呼语文本。
+  */
   function setGreeting(greeting) {
     ensurePanel();
     greetingEl.value = greeting || "";
   }
 
+  /**
+   * 从智联职位卡片提取标准化岗位信息。
+   * @param {Element} card 职位卡片元素。
+  */
   function zhaopinJobFromCard(card) {
     let data = null;
     try {
@@ -174,6 +237,10 @@
     };
   }
 
+  /**
+   * 从 51job 职位卡片提取标准化岗位信息。
+   * @param {Element} card 职位卡片元素。
+  */
   function job51JobFromCard(card) {
     let data = {};
     try {
@@ -200,6 +267,10 @@
     };
   }
 
+  /**
+   * 按当前平台从职位卡片提取岗位信息。
+   * @param {Element} card 职位卡片元素。
+  */
   function extractJob(card) {
     if (IS_51JOB) return job51JobFromCard(card);
     if (IS_ZHAOPIN) return zhaopinJobFromCard(card);
@@ -229,15 +300,24 @@
     };
   }
 
+  /**
+   * 选择当前页面中可用于处理的可见职位卡片。
+  */
   function pickCard() {
     const cards = qa(CARD).filter(visible);
     if (!cards.length) return null;
     const params = new URLSearchParams(location.hash.replace(/^#/, ""));
     const index = params.get("jobbot_card");
     if (index !== null && cards[Number(index)]) return cards[Number(index)];
-    return cards.find((card) => !card.innerText.includes("在校/应届")) || cards[0];
+    return cards.find(/**
+      * 按条件筛选或检查集合元素。
+      * @param {Element} card 职位卡片元素。
+      */ (card) => !card.innerText.includes("在校/应届")) || cards[0];
   }
 
+  /**
+   * 查找当前岗位的沟通或投递按钮并识别已申请状态。
+  */
   function findChatButton() {
     if (IS_51JOB) {
       if (location.hostname === "jobs.51job.com") {
@@ -247,7 +327,10 @@
         return { el: button, label, already: label.includes("已申请") || button.disabled };
       }
       const jobId = String(state.job && state.job.id || "");
-      const card = qa(CARD).find((item) => {
+      const card = qa(CARD).find(/**
+        * 按条件筛选或检查集合元素。
+        * @param {object} item 搜索或记录条目。
+        */ (item) => {
         try {
           return String(JSON.parse(q("[sensorsdata]", item).getAttribute("sensorsdata") || "{}").jobId || "") === jobId;
         } catch (_) {
@@ -276,6 +359,10 @@
   }
 
   // BEGIN zhaopinChatActivation
+  /**
+   * 向元素发送完整的指针与鼠标激活事件序列。
+   * @param {Element} el 目标 DOM 元素。
+  */
   function zhaopinChatActivation(el) {
     for (const type of ["pointerover", "pointerenter", "pointerdown", "mousedown", "pointerup", "mouseup", "click"]) {
       el.dispatchEvent(new MouseEvent(type, {
@@ -289,11 +376,25 @@
   }
   // END zhaopinChatActivation
 
+  /**
+   * 通过智联官方页面事件打开职位会话并等待结果。
+   * @param {string} jobId 岗位编号。
+  */
   async function zhaopinOpenChat(jobId) {
-    return new Promise((resolve) => {
+    return new Promise(/**
+      * 定义异步任务并由 Promise 通知完成。
+      * @param {Function} resolve Promise 成功回调。
+      */ (resolve) => {
       const requestId = `prechat-${Date.now()}-${Math.random().toString(36).slice(2)}`;
       const resultEvent = "jobbot:zhaopin-prechat-result";
+      /**
+       * 移除智联会话结果事件监听器。
+      */
       const cleanup = () => window.removeEventListener(resultEvent, onResult);
+      /**
+       * 执行对应的回调处理。
+       * @param {Event} event 触发的事件对象。
+      */
       const onResult = (event) => {
         if (!event.detail || event.detail.requestId !== requestId) return;
         cleanup();
@@ -303,13 +404,20 @@
       window.dispatchEvent(new CustomEvent("jobbot:zhaopin-prechat", {
         detail: { requestId, jobId: String(jobId) },
       }));
-      setTimeout(() => {
+      setTimeout(/**
+        * 在定时器到期后执行回调。
+        */ () => {
         cleanup();
         resolve({ ok: false, error: "职位页未响应会话事件" });
       }, 3000);
     });
   }
 
+  /**
+   * 按平台激活沟通按钮，智联失败时回退到指针事件。
+   * @param {*} button button 参数。
+   * @param {object} job 岗位信息。
+  */
   async function activateChatButton(button, job) {
     if (IS_ZHAOPIN) {
       const opened = await zhaopinOpenChat(job.id);
@@ -322,6 +430,11 @@
     }
   }
 
+  /**
+   * 发起离屏 AI 请求并轮询存储中的完成结果。
+   * @param {string} type AI 请求类型。
+   * @param {object} job 岗位信息。
+  */
   async function requestAiResult(type, job) {
     await chrome.storage.local.set({ jobbotAiTransport: "offscreen" });
     const storedPort = await chrome.storage.local.get("jobbotBridgePort");
@@ -348,18 +461,34 @@
     return { ok: false, error: "AI 请求轮询超时" };
   }
 
+  /**
+   * 请求本地 AI 生成岗位招呼语。
+   * @param {object} job 岗位信息。
+  */
   async function requestGreeting(job) {
     return await requestAiResult("ai_greeting", job);
   }
 
+  /**
+   * 请求后台对岗位执行规则评分。
+   * @param {object} job 岗位信息。
+  */
   async function requestScore(job) {
     return await chrome.runtime.sendMessage({ type: "score_job", job });
   }
 
+  /**
+   * 请求本地 AI 对岗位进行精排。
+   * @param {object} job 岗位信息。
+  */
   async function requestAiScore(job) {
     return await requestAiResult("ai_score", job);
   }
 
+  /**
+   * 执行规则评分并更新当前匹配状态。
+   * @param {object} job 岗位信息。
+  */
   async function scoreCandidate(job) {
     const result = await requestScore(job);
     if (!result || result.ok === false) {
@@ -392,6 +521,11 @@
     return match;
   }
 
+  /**
+   * 执行 AI 精排并合并规则评分结果。
+   * @param {object} job 岗位信息。
+   * @param {object} ruleMatch 规则评分结果。
+  */
   async function aiScoreCandidate(job, ruleMatch) {
     setStatus(`AI 精排中：${job.title}（本地模型约 3–8 分钟）…`);
     log(`AI 精排：${job.title} / ${job.company}`);
@@ -429,6 +563,10 @@
     return match;
   }
 
+  /**
+   * 生成通过 AI 与规则校验的招呼语并更新面板。
+   * @param {object} job 岗位信息。
+  */
   async function makeGreeting(job) {
     setStatus("AI 生成中（本地模型约 2-3 分钟）…");
     log(`AI: ${job.title} / ${job.company}`);
@@ -467,6 +605,12 @@
     return greeting;
   }
 
+  /**
+   * 校验发送条件、打开会话并尝试发送招呼语。
+   * @param {object} job 岗位信息。
+   * @param {string} greeting 招呼语文本。
+   * @param {string} auto 发送模式。
+  */
   async function openChat(job, greeting, auto) {
     if (auto !== "manual" && !(state.match && state.match.passed === true)) {
       const score = state.match ? state.match.score : "无";
@@ -511,6 +655,11 @@
 
   let 最后上限 = null;
 
+  /**
+   * 记录聊天输入框的字数上限探测数据。
+   * @param {Element} input 聊天输入框元素。
+   * @param {string} greeting 招呼语文本。
+  */
   async function recordInputLimit(input, greeting) {
     // 第 55 号未查的那一格：BOSS 那个框到底允许多少字。以前只有桥侧 120／扩展侧 160 两枚自设的数，
     // 平台自己的上限从没量过 ⇒ "把配置调大能不能写更长"这个问题只能靠猜。
@@ -550,6 +699,11 @@
     return 读数;
   }
 
+  /**
+   * 兼容可编辑元素和普通输入框填写招呼语。
+   * @param {Element} input 聊天输入框元素。
+   * @param {string} greeting 招呼语文本。
+  */
   function fillInput(input, greeting) {
     input.focus();
     if (input.isContentEditable) {
@@ -570,11 +724,18 @@
   }
 
   // BEGIN zhaopinChatInputSelector
+  /**
+   * 返回当前平台聊天输入框的选择器。
+  */
   function chatInputSelector() {
     return IS_ZHAOPIN ? ".im-sender__input" : CHAT_INPUT;
   }
   // END zhaopinChatInputSelector
 
+  /**
+   * 在当前聊天页填写并发送招呼语，随后确认消息气泡。
+   * @param {string} greeting 招呼语文本。
+  */
   async function sendHere(greeting) {
     if (!greeting) {
       setStatus("招呼语为空，拒绝发送");
@@ -604,48 +765,59 @@
     if (modal) {
       for (let i = 0; i < 10; i += 1) {
         const button = Array.from(modal.querySelectorAll("button")).find(
-          (el) => visible(el) && text(el).includes("发送") && !el.disabled
-        );
-        if (button) {
-          button.click();
-          sentByButton = true;
-          break;
-        }
-        await sleep(300);
-      }
+  /**
+   * 按条件筛选或检查集合元素。
+   * @param {Element} el 目标 DOM 元素。
+   */ (el) => visible(el) && text(el).includes("发送") && !el.disabled
+   );
+   if (button) {
+   button.click();
+   sentByButton = true;
+   break;
+   }
+   await sleep(300);
+   }
+   }
+   if (!sentByButton && IS_ZHAOPIN) {
+   const sendButton = qa(".send-button, button.send, .im-sender__send-btn").find(
+   /**
+    * 按条件筛选或检查集合元素。
+    * @param {Element} el 目标 DOM 元素。
+    */ (el) => visible(el)
+    );
+    if (sendButton) {
+    for (let i = 0; i < 20 && sendButton.disabled; i += 1) await sleep(250);
     }
-    if (!sentByButton && IS_ZHAOPIN) {
-      const sendButton = qa(".send-button, button.send, .im-sender__send-btn").find(
-        (el) => visible(el)
-      );
-      if (sendButton) {
-        for (let i = 0; i < 20 && sendButton.disabled; i += 1) await sleep(250);
-      }
-      if (sendButton && !sendButton.disabled) {
-        sendButton.click();
-        sentByButton = true;
-      }
+    if (sendButton && !sendButton.disabled) {
+    sendButton.click();
+    sentByButton = true;
+    }
     }
     if (!sentByButton) {
-      for (const type of ["keydown", "keypress", "keyup"]) {
-        input.dispatchEvent(
-          new KeyboardEvent(type, {
-            key: "Enter",
-            code: "Enter",
-            keyCode: 13,
-            which: 13,
-            bubbles: true,
-            cancelable: true,
-          })
-        );
-      }
+    for (const type of ["keydown", "keypress", "keyup"]) {
+    input.dispatchEvent(
+    new KeyboardEvent(type, {
+    key: "Enter",
+    code: "Enter",
+    keyCode: 13,
+    which: 13,
+    bubbles: true,
+    cancelable: true,
+    })
+    );
+    }
     }
     const ok = await waitForMessage(greeting, IS_ZHAOPIN ? 60000 : 20000);
     setStatus(ok ? "已发送并确认气泡" : "发送后未确认到气泡");
     log(ok ? "消息气泡已出现" : "未确认到消息气泡");
     return ok;
-  }
+    }
 
+    /**
+     * 轮询等待指定选择器出现可见元素。
+     * @param {string} selector CSS 选择器。
+     * @param {number} timeout 超时毫秒数。
+  */
   async function waitFor(selector, timeout) {
     const deadline = Date.now() + timeout;
     while (Date.now() < deadline) {
@@ -657,22 +829,37 @@
   }
 
   // BEGIN zhaopinSendConfirmation
+  /**
+   * 检查智联聊天页是否出现指定招呼语。
+   * @param {string} greeting 招呼语文本。
+  */
   function zhaopinSendConfirmed(greeting) {
     const wanted = greeting.replace(/\s+/g, "");
     if (!wanted) return false;
     return qa(
       ".im-message__bubble--me .im-msg-text, .im-message__bubble--me, .im-session-item__preview-text"
-    ).some((el) => text(el).replace(/\s+/g, "").includes(wanted));
+    ).some(/**
+      * 按条件筛选或检查集合元素。
+      * @param {Element} el 目标 DOM 元素。
+      */ (el) => text(el).replace(/\s+/g, "").includes(wanted));
   }
   // END zhaopinSendConfirmation
 
+  /**
+   * 轮询等待聊天消息确认，超时返回失败。
+   * @param {string} greeting 招呼语文本。
+   * @param {number} timeout 超时毫秒数。
+  */
   async function waitForMessage(greeting, timeout) {
     const snippet = greeting.slice(0, 12);
     const deadline = Date.now() + timeout;
     while (Date.now() < deadline) {
       if (IS_ZHAOPIN) {
         if (zhaopinSendConfirmed(greeting)) return true;
-      } else if (qa(MESSAGE).some((el) => text(el).includes(snippet))) {
+      } else if (qa(MESSAGE).some(/**
+        * 按条件筛选或检查集合元素。
+        * @param {Element} el 目标 DOM 元素。
+        */ (el) => text(el).includes(snippet))) {
         return true;
       }
       await sleep(500);
@@ -680,6 +867,11 @@
     return false;
   }
 
+  /**
+   * 保存单次处理结果、更新台账并导出结果文件。
+   * @param {string} status 处理状态。
+   * @param {Error} error 捕获到的错误对象。
+  */
   async function finish(status, error) {
     const result = {
       job: state.job,
@@ -707,6 +899,9 @@
     log(JSON.stringify(result));
   }
 
+  /**
+   * 导出当前岗位与招呼语状态。
+  */
   async function exportState() {
     const result = {
       job: state.job,
@@ -723,6 +918,9 @@
     setStatus("结果已导出");
   }
 
+  /**
+   * 导出当前页面的完整 HTML。
+  */
   async function downloadHtml() {
     await chrome.runtime.sendMessage({
       type: "download",
@@ -733,6 +931,11 @@
     setStatus("HTML 已导出");
   }
 
+  /**
+   * 按公司名定位会话并发送给定或新生成的招呼语。
+   * @param {object} job 岗位信息。
+   * @param {string} providedGreeting 调用方提供的招呼语。
+  */
   async function chatSend(job, providedGreeting) {
     ensurePanel();
     state.job = job;
@@ -743,7 +946,10 @@
     const deadline = Date.now() + 20000;
     let conversation = null;
     while (Date.now() < deadline) {
-      conversation = qa(".friend-content-warp").find((el) => el.innerText.includes(job.company));
+      conversation = qa(".friend-content-warp").find(/**
+        * 按条件筛选或检查集合元素。
+        * @param {Element} el 目标 DOM 元素。
+        */ (el) => el.innerText.includes(job.company));
       if (conversation) break;
       await sleep(500);
     }
@@ -768,6 +974,9 @@
     await finish(ok ? "sent" : "unconfirmed", ok ? "" : "未确认到消息气泡");
   }
 
+  /**
+   * 从 URL 片段解析聊天页岗位信息。
+  */
   function jobFromHash() {
     const params = new URLSearchParams(location.hash.replace(/^#/, ""));
     return {
@@ -783,6 +992,9 @@
     };
   }
 
+  /**
+   * 选中指定公司会话并导出页面 HTML。
+  */
   async function chatSelectDump() {
     const params = new URLSearchParams(location.hash.replace(/^#/, ""));
     const company = params.get("jobbot_company") || "";
@@ -790,7 +1002,10 @@
     const deadline = Date.now() + 20000;
     let conversation = null;
     while (Date.now() < deadline) {
-      conversation = qa(".friend-content-warp").find((el) => el.innerText.includes(company));
+      conversation = qa(".friend-content-warp").find(/**
+        * 按条件筛选或检查集合元素。
+        * @param {Element} el 目标 DOM 元素。
+        */ (el) => el.innerText.includes(company));
       if (conversation) break;
       await sleep(500);
     }
@@ -805,6 +1020,9 @@
     await downloadHtml();
   }
 
+  /**
+   * 从存储中读取待重发招呼语并重新发送。
+  */
   async function chatResend() {
     const { pendingGreeting } = await chrome.storage.local.get("pendingGreeting");
     if (!pendingGreeting || !pendingGreeting.job || !pendingGreeting.greeting) {
@@ -814,13 +1032,19 @@
     await chatSend(pendingGreeting.job, pendingGreeting.greeting);
   }
 
+  /**
+   * 探测聊天页输入元素并导出诊断数据。
+  */
   async function chatInputProbe() {
     const params = new URLSearchParams(location.hash.replace(/^#/, ""));
     const company = params.get("jobbot_company") || "";
     const deadline = Date.now() + 20000;
     let conversation = null;
     while (Date.now() < deadline) {
-      conversation = qa(".friend-content-warp").find((el) => el.innerText.includes(company));
+      conversation = qa(".friend-content-warp").find(/**
+        * 按条件筛选或检查集合元素。
+        * @param {Element} el 目标 DOM 元素。
+        */ (el) => el.innerText.includes(company));
       if (conversation) break;
       await sleep(500);
     }
@@ -871,10 +1095,19 @@
   const HISTORY_KEY = "jobbotSentHistory";
   let autoRunning = false;
 
+  /**
+   * 规范化文本以用于公司和职位去重比较。
+   * @param {*} value 待处理值。
+  */
   function normText(value) {
     return String(value || "").replace(/\s+/g, "").toLowerCase();
   }
 
+  /**
+   * 判断两个岗位的公司与职位是否相同。
+   * @param {*} a 第一个比较对象。
+   * @param {*} b 第二个比较对象。
+  */
   function sameCompanyTitle(a, b) {
     return (
       normText(a && a.company) === normText(b && b.company) &&
@@ -884,6 +1117,12 @@
 
 
 
+  /**
+   * 向本地桥接补记发送台账，失败时仅记录日志。
+   * @param {object} job 岗位信息。
+   * @param {string} evidence 发送证据来源。
+   * @param {object} extra 附加跟踪信息。
+  */
   async function notifyLedger(job, evidence, extra) {
     // 补账（乙）：消息已经在 BOSS 发出去了，才把这条写进桥的台账 `applications.sent`，
     // 让「去重以台账为准」当场看得见，不必等人工跑一次 extension-import。
@@ -905,31 +1144,57 @@
     }
   }
 
+  /**
+   * 将已发送岗位写入本地历史并限制保留数量。
+   * @param {object} job 岗位信息。
+  */
   async function addSentHistory(job) {
     if (!job || !job.id) return;
     const stored = await chrome.storage.local.get({ [HISTORY_KEY]: [] });
     const history = stored[HISTORY_KEY];
-    if (!history.some((item) => item.job && sameCompanyTitle(item.job, job))) {
+    if (!history.some(/**
+      * 按条件筛选或检查集合元素。
+      * @param {object} item 搜索或记录条目。
+      */ (item) => item.job && sameCompanyTitle(item.job, job))) {
       history.push({ job, time: new Date().toISOString(), status: "sent" });
     }
     await chrome.storage.local.set({ [HISTORY_KEY]: history.slice(-500) });
   }
 
+  /**
+   * 将逗号分隔字符串解析为去空白的列表。
+   * @param {*} value 待处理值。
+  */
   function parseList(value) {
     return (value || "")
       .split(",")
-      .map((s) => s.trim())
+      .map(/**
+        * 将集合元素转换为所需数据。
+        * @param {*} s s 参数。
+        */ (s) => s.trim())
       .filter(Boolean);
   }
 
+  /**
+   * 将城市配置解析为编码与名称对象。
+   * @param {*} value 待处理值。
+  */
   function parseCities(value) {
-    return parseList(value).map((item) => {
+    return parseList(value).map(/**
+      * 将集合元素转换为所需数据。
+      * @param {object} item 搜索或记录条目。
+      */ (item) => {
       const parts = item.split(":");
       if (parts.length === 1) return { code: parts[0], name: parts[0] };
       return { code: parts[0], name: parts.slice(1).join(":") };
     });
   }
 
+  /**
+   * 按关键词与城市生成搜索队列。
+   * @param {object[]} cities 城市配置列表。
+   * @param {string[]} keywords 搜索关键词列表。
+  */
   function buildQueue(cities, keywords) {
     const queue = [];
     for (const keyword of keywords) {
@@ -938,6 +1203,12 @@
     return queue;
   }
 
+  /**
+   * 按当前平台生成带自动计划参数的搜索 URL。
+   * @param {object} item 搜索或记录条目。
+   * @param {string} runId 运行标识。
+   * @param {number} [page=1] 搜索页码。
+  */
   function searchUrlFor(item, runId, page = 1) {
     if (IS_51JOB) {
       return (
@@ -971,7 +1242,10 @@
   // 自动计划当前跑到的搜索城市：评分要按候选所属城市判，不能只认配置里那一个
   let planCity = "";
 
-  window.addEventListener("message", (event) => {
+  window.addEventListener("message", /**
+    * 处理 message 事件。
+    * @param {Event} event 触发的事件对象。
+    */ (event) => {
     const data = event.data;
     if (!data || data.type !== "jobbot-cipher-map") return;
     applyCipherMessage(data);
@@ -979,6 +1253,10 @@
 
   let cipherApplied = "";
 
+  /**
+   * 接收并应用主世界发布的薪资字体解码状态。
+   * @param {object} data 薪资解码消息数据。
+  */
   function applyCipherMessage(data) {
     if (!data || data.type !== "jobbot-cipher-map") return;
     const signature = JSON.stringify([
@@ -1011,10 +1289,21 @@
       log(`薪资字体未解出：${status.reason || "无可行解"}，薪资按未取到处理`);
       return;
     }
-    cipherMap = new Map(status.map.map(([code, digit]) => [String.fromCodePoint(code), String(digit)]));
-    log(`薪资字体已解码：${status.map.map(([code, digit]) => `${code.toString(16)}→${digit}`).join(" ")}`);
+    cipherMap = new Map(status.map.map(/**
+      * 将集合元素转换为所需数据。
+      * @param {*} code code 参数。
+      * @param {*} digit digit 参数。
+      */ ([code, digit]) => [String.fromCodePoint(code), String(digit)]));
+    log(`薪资字体已解码：${status.map.map(/**
+      * 将集合元素转换为所需数据。
+      * @param {*} code code 参数。
+      * @param {*} digit digit 参数。
+      */ ([code, digit]) => `${code.toString(16)}→${digit}`).join(" ")}`);
   }
 
+  /**
+   * 从页面数据属性读取薪资字体解码结果。
+  */
   function pullCipherFromDataset() {
     // MAIN world 把结果同时写在 <html data-jobbot-cipher>，避免「先 post 后挂监听」丢掉。
     const raw = document.documentElement.dataset.jobbotCipher;
@@ -1026,23 +1315,41 @@
     }
   }
 
+  /**
+   * 在限定时间内等待薪资字体映射就绪。
+   * @param {number} ms 等待毫秒数。
+  */
   async function waitForCipherMap(ms) {
     const deadline = Date.now() + ms;
     while (!cipherMap && !cipherPlain && Date.now() < deadline) {
       pullCipherFromDataset();
       if (cipherMap || cipherPlain) return cipherMap;
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      await new Promise(/**
+        * 定义异步任务并由 Promise 通知完成。
+        * @param {Function} resolve Promise 成功回调。
+        */ (resolve) => setTimeout(resolve, 100));
     }
     return cipherMap;
   }
 
+  /**
+   * 使用已解出的映射还原薪资密文。
+   * @param {*} value 待处理值。
+  */
   function decodeSalary(value) {
     const raw = value || "";
     if (!cipherMap || !CIPHER_RE.test(raw)) return raw;
-    return [...raw].map((ch) => cipherMap.get(ch) || ch).join("");
+    return [...raw].map(/**
+      * 将集合元素转换为所需数据。
+      * @param {string} ch 需要绘制的字符。
+      */ (ch) => cipherMap.get(ch) || ch).join("");
   }
   // END cipherStateBlock
 
+  /**
+   * 从职位卡片提取用于自动计划的岗位信息。
+   * @param {Element} card 职位卡片元素。
+  */
   function extractCardJob(card) {
     if (IS_51JOB) return job51JobFromCard(card);
     if (IS_ZHAOPIN) return zhaopinJobFromCard(card);
@@ -1071,6 +1378,11 @@
   // 归属只认公司名：2026-11-04 平台实跑那份面板正文（`data/verify-20261104/live-plan-state.json`）里
   // 连本岗位自己的标题都没有出现（三条都是 `面板含标题=False`，第 1 条也 False），拿标题判定＝恒不成立；
   // 而面板底部固定写着「公司名 · HR」，公司名是唯一稳定存在的归属信号。
+  /**
+   * 判断详情面板正文是否属于目标岗位。
+   * @param {string} panelText 详情面板正文。
+   * @param {object} job 岗位信息。
+  */
   function panelBelongsToJob(panelText, job) {
     const panel = String(panelText || "");
     if (panel.length < 40) return false;
@@ -1096,6 +1408,12 @@
 
   // 归属闸判了什么，写进存储好让事后能从磁盘查——今天这个缺陷就是这么抓到的：
   // 盯 `jobbotCipherStatus` 能看出字体解没解开，盯这个能看出正文是真取到了还是被闸掉了。
+  /**
+   * 记录详情面板归属判定与诊断计数。
+   * @param {object} job 岗位信息。
+   * @param {string} verdict 详情归属判定结果。
+   * @param {object} diag 详情抓取诊断信息。
+  */
   async function notePanelStatus(job, verdict, diag) {
     const stored = await chrome.storage.local.get(PANEL_KEY);
     const prev = stored[PANEL_KEY] || { ok: 0, foreign: 0, stale: 0, empty: 0 };
@@ -1110,6 +1428,11 @@
   // BEGIN usableFetchedBody —— 纯函数，data/verify-20261104/enrich-wiring-teeth.mjs 也把它切回来源 eval
   // 抓回来的详情页正文能不能用：够长 + 归属成立。BOSS 把请求导去验证页/登录页时，
   // 这里会拒——绝不能因为「是我自己发的请求」就免检，那等于把第廿七批堵掉的路又开回来。
+  /**
+   * 校验抓取详情页正文的长度与岗位归属。
+   * @param {string} text 待清理的详情正文。
+   * @param {object} job 岗位信息。
+  */
   function usableFetchedBody(text, job) {
     const body = stripUiChrome(String(text || "").replace(/\s+/g, " ").trim());
     if (body.length < 40) return { ok: false, reason: `详情页正文只有 ${body.length} 字` };
@@ -1123,6 +1446,10 @@
   // 全部以「举报 微信扫码分享 职位描述 …」开头（4/4 系统性）。桥那边 `MIN_JD_CHARS=40` 是拿字符数当
   // 「JD 真到手」的前提，挂件那 13 个字会被算进这条前提——正文只有二几个字的小岗位就这么被当成到手了。
   // 只剥最开头的这两枚挂件词（连着剥，直到剥不动）：「驻外详情 · …」不剥，那是真信息，排除词闸靠它拦驻外岗。
+  /**
+   * 移除详情正文开头的页面挂件文案。
+   * @param {string} text 待清理的详情正文。
+  */
   function stripUiChrome(text) {
     const CHROME = ["举报", "微信扫码分享"];
     let out = String(text || "").trim();
@@ -1140,6 +1467,11 @@
   }
   // END stripUiChrome
 
+  /**
+   * 补充岗位详情与技能标签，失败时保留卡片信息。
+   * @param {object} job 岗位信息。
+   * @param {object} state 自动任务状态对象。
+  */
   async function enrichCandidate(job, state) {
     if (IS_51JOB) {
       const response = await chrome.runtime.sendMessage({
@@ -1171,11 +1503,17 @@
     const extraTagSelector = IS_ZHAOPIN ? ".job-detail__tags li, .job-tag" : ".job-label-list li";
     const card = qa(CARD)
       .filter(visible)
-      .find((el) => {
+      .find(/**
+        * 按条件筛选或检查集合元素。
+        * @param {Element} el 目标 DOM 元素。
+        */ (el) => {
         const link = el.querySelector(linkSelector);
         return Boolean(link && job.id && link.href.indexOf(job.id) >= 0);
       });
     if (!card) return job;
+    /**
+     * 读取并清理当前详情面板正文。
+    */
     const readPanel = () => {
       const panel = q(panelSelector);
       return panel ? stripUiChrome(panel.innerText.replace(/\s+/g, " ").trim()) : "";
@@ -1219,7 +1557,10 @@
           }
         }
       }
-      await new Promise((resolve) => setTimeout(resolve, 200));
+      await new Promise(/**
+        * 定义异步任务并由 Promise 通知完成。
+        * @param {Function} resolve Promise 成功回调。
+        */ (resolve) => setTimeout(resolve, 200));
     }
     if (!detail) {
       const verdict = foreign ? "foreign" : stale ? "stale" : "empty";
@@ -1247,7 +1588,10 @@
         try {
           const resp = await fetch(job.url, { credentials: "include" });
           const doc = new DOMParser().parseFromString(await resp.text(), "text/html");
-          doc.querySelectorAll("style, script").forEach((n) => n.remove());
+          doc.querySelectorAll("style, script").forEach(/**
+            * 遍历集合并处理每个元素。
+            * @param {*} n n 参数。
+            */ (n) => n.remove());
           const el = doc.querySelector(panelSelector) || doc.querySelector(".job-detail");
           const got = usableFetchedBody(el ? el.textContent : "", job);
           if (got.ok) {
@@ -1268,7 +1612,11 @@
         foreign
           ? `详情面板是别的岗位的正文（面板里找不到这条的岗位名/公司名），按卡片信息评分（宁少不串岗）`
           : stale
-            ? `详情面板还没换成本岗位的正文，按卡片信息评分（宁少不串岗）｜${Object.entries(diag).map(([k, v]) => `${k}=${v}`).join(" ")}`
+            ? `详情面板还没换成本岗位的正文，按卡片信息评分（宁少不串岗）｜${Object.entries(diag).map(/**
+              * 将集合元素转换为所需数据。
+              * @param {*} k k 参数。
+              * @param {*} v v 参数。
+              */ ([k, v]) => `${k}=${v}`).join(" ")}`
             : "详情面板没取到正文，按卡片信息评分（技能与精排会偏保守）"
       );
       await notePanelStatus(job, verdict, diag);
@@ -1284,6 +1632,10 @@
     };
   }
 
+  /**
+   * 保存自动计划状态、扩展版本与更新时间。
+   * @param {object} state 自动任务状态对象。
+  */
   async function saveAuto(state) {
     state.extVersion = EXT_VERSION;
     // 心跳：`active` 只在收尾时才改成 false，所以「还在跑」与「半路死了」在存储里完全同形
@@ -1292,6 +1644,11 @@
     await chrome.storage.local.set({ [AUTO_KEY]: state });
   }
 
+  /**
+   * 结束自动计划、保存终态并导出计划结果。
+   * @param {object} state 自动任务状态对象。
+   * @param {string} note 任务结束说明。
+  */
   async function finishAutoPlan(state, note) {
     state.active = false;
     state.phase = "done";
@@ -1327,6 +1684,11 @@
   }
 
   // BEGIN autoPlanNextAction
+  /**
+   * 计算自动计划下一步应翻页、切换搜索还是结束。
+   * @param {object} state 自动任务状态对象。
+   * @param {boolean} [allowPage=true] 是否允许继续翻页。
+  */
   function autoPlanNextAction(state, allowPage = true) {
     if ((state.results || []).length >= state.limit) return { action: "done" };
     const page = Number(state.page) || 1;
@@ -1338,6 +1700,11 @@
   }
   // END autoPlanNextAction
 
+  /**
+   * 执行自动计划的翻页或搜索队列切换。
+   * @param {object} state 自动任务状态对象。
+   * @param {boolean} [allowPage=true] 是否允许继续翻页。
+  */
   async function advanceAutoPlan(state, allowPage = true) {
     const next = autoPlanNextAction(state, allowPage);
     if (next.action === "done") {
@@ -1367,6 +1734,12 @@
     location.href = searchUrlFor(item, state.run, state.page);
   }
 
+  /**
+   * 追加一条自动计划跟踪记录并限制历史长度。
+   * @param {object} state 自动任务状态对象。
+   * @param {string} step 跟踪步骤名称。
+   * @param {object} extra 附加跟踪信息。
+  */
   function traceStep(state, step, extra) {
     state.trace = state.trace || [];
     const entry = { step: String(step), at: new Date().toISOString() };
@@ -1376,6 +1749,11 @@
     return state.trace;
   }
 
+  /**
+   * 等待职位卡片出现并定期保存心跳状态。
+   * @param {object} state 自动任务状态对象。
+   * @param {number} timeout 超时毫秒数。
+  */
   async function waitForCardsTraced(state, timeout) {
     // BOSS 上卡片出现得比本机慢，且页面可能被 SPA 刷新；每 15 秒往存储写一条心跳，
     // 这样即使这一页后来死了，也能从盘上看清它当时停在哪、页面上有没有卡片。
@@ -1390,7 +1768,10 @@
             await chrome.runtime.sendMessage({ type: "zhaopin_extract" });
           } catch (_) {}
           const dataDeadline = Date.now() + 5000;
-          while (Date.now() < dataDeadline && !qa(CARD).some((card) => card.hasAttribute("data-jobbot-job"))) {
+          while (Date.now() < dataDeadline && !qa(CARD).some(/**
+            * 按条件筛选或检查集合元素。
+            * @param {Element} card 职位卡片元素。
+            */ (card) => card.hasAttribute("data-jobbot-job"))) {
             await sleep(200);
           }
         }
@@ -1409,27 +1790,52 @@
   }
 
   // BEGIN autoPlanCanResume
+  /**
+   * 判断自动计划是否可在连接断开后恢复。
+   * @param {object} state 自动任务状态对象。
+   * @param {string} runId 运行标识。
+  */
   function autoPlanCanResume(state, runId) {
     return state.run === runId && state.error === "Could not establish connection. Receiving end does not exist.";
   }
   // END autoPlanCanResume
 
   // BEGIN planCompanyTitleDuplicate
+  /**
+   * 判断同公司同职位是否已存在于本轮计划。
+   * @param {object} state 自动任务状态对象。
+   * @param {object} job 岗位信息。
+  */
   function planCompanyTitleDuplicate(state, job) {
-    return (state.results || []).some((item) => sameCompanyTitle(item.job, job));
+    return (state.results || []).some(/**
+      * 按条件筛选或检查集合元素。
+      * @param {object} item 搜索或记录条目。
+      */ (item) => sameCompanyTitle(item.job, job));
   }
   // END planCompanyTitleDuplicate
 
   // BEGIN companyExclusionHit
+  /**
+   * 返回公司名命中的排除词。
+   * @param {object} job 岗位信息。
+   * @param {string[]} companies 公司排除词列表。
+  */
   function companyExclusionHit(job, companies) {
     const company = (job.company || "").replace(/\s+/g, "").toLowerCase();
-    return companies.filter((word) => {
+    return companies.filter(/**
+      * 按条件筛选或检查集合元素。
+      * @param {*} word word 参数。
+      */ (word) => {
       const term = String(word || "").replace(/\s+/g, "").toLowerCase();
       return term && company.includes(term);
     });
   }
   // END companyExclusionHit
 
+  /**
+   * 执行分平台自动搜索、筛选、评分与招呼语生成计划。
+   * @param {URLSearchParams} params URL 查询参数。
+  */
   async function autoPlan(params) {
     if (autoRunning) return;
     autoRunning = true;
@@ -1444,6 +1850,10 @@
       const stored = await chrome.storage.local.get(AUTO_KEY);
       state = stored[AUTO_KEY];
       if (!state || state.run !== runId) {
+        /**
+         * 读取必需的自动计划参数，缺失时抛出错误。
+         * @param {string} name 配置参数名称。
+        */
         const required = (name) => {
           if (!params.has(name)) throw new Error(`自动计划缺少配置参数 ${name}`);
           return params.get(name);
@@ -1550,6 +1960,10 @@
         const duplicates = [];
         const rejects = [];
         // 筛掉的卡片原先不留任何痕迹（在 pool 外就被丢掉，skipped 里查不到）；现在逐条写明为什么被丢。
+        /**
+         * 返回岗位在自动计划筛选阶段被拒绝的原因。
+         * @param {object} job 岗位信息。
+        */
         const whyRejected = (job) => {
           if (!job.id) return "卡片没取到职位编号";
           if (state.handled.includes(job.id)) return "本轮已处理过";
@@ -1565,8 +1979,14 @@
           // 去重以台账为准（2026-11-04 裁定）：扩展自己那份 `jobbotSentHistory` 不再当门禁——
           // 它只记这台浏览器发过的那几条，台账 `applications` 才是全集。
           // 拦不拦由桥在 /score 里查台账决定（响应 `duplicate`/`duplicate_reason`）。
-          const inCompany = state.exclude.filter((word) => (job.company || "").includes(word));
-          const inTitle = state.exclude.filter((word) =>
+          const inCompany = state.exclude.filter(/**
+            * 按条件筛选或检查集合元素。
+            * @param {*} word word 参数。
+            */ (word) => (job.company || "").includes(word));
+          const inTitle = state.exclude.filter(/**
+            * 按条件筛选或检查集合元素。
+            * @param {*} word word 参数。
+            */ (word) =>
             `${job.title} ${(job.tags || []).join(" ")}`.includes(word)
           );
           if (inCompany.length || inTitle.length) {
@@ -1578,10 +1998,16 @@
                 : "只在标题/标签";
             return `命中排除词「${Array.from(new Set([...inTitle, ...inCompany])).join("、")}」（${where}）`;
           }
-          const hitTitle = state.excludeTitle.filter((word) => (job.title || "").includes(word));
+          const hitTitle = state.excludeTitle.filter(/**
+            * 按条件筛选或检查集合元素。
+            * @param {*} word word 参数。
+            */ (word) => (job.title || "").includes(word));
           if (hitTitle.length) return `命中职位标题排除词「${hitTitle.join("、")}」`;
           if (
-            !state.titleKeywords.some((word) => (job.title || "").toLowerCase().includes(word.toLowerCase()))
+            !state.titleKeywords.some(/**
+              * 按条件筛选或检查集合元素。
+              * @param {*} word word 参数。
+              */ (word) => (job.title || "").toLowerCase().includes(word.toLowerCase()))
           )
             return "标题不含目标职位关键词";
           return "";
@@ -1630,20 +2056,35 @@
         if (rejects.length) {
           state.filtered = state.filtered || [];
           // 同一张卡片每换一次搜索/关键词都会被重新扫到，原先不去重：今早 13 条里其实只有 2 个岗位（×7、×6）
-          const known = new Set(state.filtered.map((f) => f.job_id));
-          const fresh = rejects.filter((r) => !known.has(r.job_id));
+          const known = new Set(state.filtered.map(/**
+            * 将集合元素转换为所需数据。
+            * @param {*} f f 参数。
+            */ (f) => f.job_id));
+          const fresh = rejects.filter(/**
+            * 按条件筛选或检查集合元素。
+            * @param {*} r r 参数。
+            */ (r) => !known.has(r.job_id));
           if (fresh.length) state.filtered.push(...fresh);
           traceStep(
             state,
             "filtered",
             `${fresh.length} 条被筛掉（本页第 ${state.queueIndex + 1} 趟/页 ${state.page}/${state.maxPages}，去重后累计 ${state.filtered.length} 条）：` +
-              `${fresh.slice(0, 3).map((r) => `${(r.company || "").slice(0, 10)}→${r.reason}`).join("｜")}`
+              `${fresh.slice(0, 3).map(/**
+                * 将集合元素转换为所需数据。
+                * @param {*} r r 参数。
+                */ (r) => `${(r.company || "").slice(0, 10)}→${r.reason}`).join("｜")}`
           );
           await saveAuto(state);
         }
         if (duplicates.length) {
-          const knownDup = new Set(state.duplicates.map((d) => d.job_id));
-          state.duplicates.push(...duplicates.filter((d) => !knownDup.has(d.job_id)));
+          const knownDup = new Set(state.duplicates.map(/**
+            * 将集合元素转换为所需数据。
+            * @param {number} d 候选数字。
+            */ (d) => d.job_id));
+          state.duplicates.push(...duplicates.filter(/**
+            * 按条件筛选或检查集合元素。
+            * @param {number} d 候选数字。
+            */ (d) => !knownDup.has(d.job_id)));
           await saveAuto(state);
         }
         if (!candidate) {
@@ -1801,19 +2242,31 @@
     }
   }
 
+  /**
+   * 保存自动发送状态、扩展版本与更新时间。
+   * @param {object} state 自动任务状态对象。
+  */
   async function saveAutoSend(state) {
     state.extVersion = EXT_VERSION;
     state.updated_at = new Date().toISOString();  // 同 `saveAuto`：发送腿一条一条慢慢跑，读侧要能看出它还在动
     await chrome.storage.local.set({ [AUTO_SEND_KEY]: state });
   }
 
+  /**
+   * 结束自动发送、保存终态并导出发送结果。
+   * @param {object} state 自动任务状态对象。
+   * @param {string} note 任务结束说明。
+  */
   async function finishAutoSend(state, note) {
     state.active = false;
     state.finished_at = new Date().toISOString();
     if (note) state.note = note;
     await saveAutoSend(state);
     await chrome.storage.local.remove("pendingChat");
-    const sent = state.records.filter((r) => r.status === "sent").length;
+    const sent = state.records.filter(/**
+      * 按条件筛选或检查集合元素。
+      * @param {*} r r 参数。
+      */ (r) => r.status === "sent").length;
     await chrome.runtime.sendMessage({
       type: "download",
       filename: "jobbot-auto-send-result.json",
@@ -1834,6 +2287,12 @@
   }
 
   // BEGIN platformGuard
+  /**
+   * 根据 URL、页面文本和组件判断平台验证或风控原因。
+   * @param {string} url 目标页面或接口 URL。
+   * @param {string} text 待清理的详情正文。
+   * @param {boolean} hasGuardSelector 页面是否存在验证组件。
+  */
   function platformGuardReason(url, text, hasGuardSelector) {
     if (/\/(passport|verify|captcha|challenge|security)(\/|\.|\?|#|$)/i.test(url)) {
       return "平台验证/风控页面";
@@ -1846,6 +2305,9 @@
     return "";
   }
 
+  /**
+   * 检查当前页面是否出现平台验证或风控。
+  */
   function pageGuardReason() {
     const selectors = [
       "[class*='captcha' i]", "[id*='captcha' i]", ".geetest_panel",
@@ -1854,10 +2316,18 @@
     return platformGuardReason(
       location.href,
       (document.body && document.body.innerText) || "",
-      selectors.some((selector) => q(selector)),
+      selectors.some(/**
+        * 按条件筛选或检查集合元素。
+        * @param {string} selector CSS 选择器。
+        */ (selector) => q(selector)),
     );
   }
 
+  /**
+   * 发现平台验证或风控时停止当前自动任务。
+   * @param {object} state 自动任务状态对象。
+   * @param {*} saveState saveState 参数。
+  */
   async function stopForPlatformGuard(state, saveState) {
     const reason = pageGuardReason();
     if (!reason) return false;
@@ -1872,6 +2342,11 @@
   // END platformGuard
 
   // BEGIN autoSendTiming
+  /**
+   * 计算下一次自动发送前需要等待的毫秒数。
+   * @param {object} state 自动任务状态对象。
+   * @param {number} [now=default] 当前时间戳。
+  */
   function autoSendWaitMs(state, now = Date.now()) {
     const nextAt = Math.max(0, (Number(state && state.nextSendAt) || 0) - now);
     const records = state && Array.isArray(state.records) ? state.records : [];
@@ -1881,6 +2356,11 @@
     return Math.max(nextAt, recordFloor);
   }
 
+  /**
+   * 使用 Web Locks 串行化同一平台的自动发送操作。
+   * @param {object} state 自动任务状态对象。
+   * @param {Function} operation 需要在锁内执行的操作。
+  */
   async function withAutoSendLock(state, operation) {
     const name = `jobbot-auto-send:${PLATFORM}:${(state && state.run) || "unknown"}`;
     if (navigator.locks && navigator.locks.request) {
@@ -1889,6 +2369,10 @@
     return operation();
   }
 
+  /**
+   * 读取最新发送状态并等待发送间隔结束。
+   * @param {object} state 自动任务状态对象。
+  */
   async function waitForAutoSendTurn(state) {
     const stored = await chrome.storage.local.get(AUTO_SEND_KEY);
     const latest = stored[AUTO_SEND_KEY];
@@ -1902,6 +2386,12 @@
   }
   // END autoSendTiming
 
+  /**
+   * 启动单条发送看门狗，超时未推进时记录失败。
+   * @param {number} index 发送记录索引。
+   * @param {string} jobId 岗位编号。
+   * @param {string} run 运行标识。
+  */
   async function armSendWatchdog(index, jobId, run) {
     // 单条发不出去时（找不到确认、聊天页没起来）整个发送腿会永远停在当下这格——11-16 18:27 就卡在 index=1。
     // 90 秒还没推进就记 failed 并前进；推进了（index 变了）就什么都不做。
@@ -1914,6 +2404,11 @@
   }
 
   // BEGIN autoNavigationDelayMs
+  /**
+   * 计算自动搜索导航前的随机延迟毫秒数。
+   * @param {object} state 自动任务状态对象。
+   * @param {Function} [random=Math.random] 返回 0 到 1 之间随机数的函数。
+  */
   function autoNavigationDelayMs(state, random = Math.random) {
     const min = Math.max(0, Number(state && state.minNavigationSeconds) || 0);
     const max = Math.max(min, Number(state && state.maxNavigationSeconds) || min);
@@ -1922,6 +2417,11 @@
   // END autoNavigationDelayMs
 
   // BEGIN autoSendDelayMs —— 纯函数，data/verify-20261104/send-dedupe-teeth.mjs 按标记切回原文
+  /**
+   * 计算自动发送之间的随机延迟毫秒数。
+   * @param {object} state 自动任务状态对象。
+   * @param {Function} [random=Math.random] 返回 0 到 1 之间随机数的函数。
+  */
   function autoSendDelayMs(state, random = Math.random) {
     const min = Math.max(0, Number(state.minIntervalSeconds) || 0);
     const max = Math.max(min, Number(state.maxIntervalSeconds) || min);
@@ -1929,6 +2429,13 @@
   }
   // END autoSendDelayMs
 
+  /**
+   * 记录当前岗位发送结果并推进到后续发送步骤。
+   * @param {object} state 自动任务状态对象。
+   * @param {boolean} ok 操作是否成功。
+   * @param {Error} error 捕获到的错误对象。
+   * @param {string} recordStatus 写入记录的发送状态。
+  */
   async function autoSendAdvance(state, ok, error, recordStatus) {
     const current = state.jobs[state.index];
     if (!current) {
@@ -1936,7 +2443,10 @@
       return;
     }
     if (state.currentJobId && state.currentJobId !== current.job.id) return;
-    if (state.records.some((r) => r.job && r.job.id === current.job.id)) return;
+    if (state.records.some(/**
+      * 按条件筛选或检查集合元素。
+      * @param {*} r r 参数。
+      */ (r) => r.job && r.job.id === current.job.id)) return;
     state.records.push({
       job: current.job,
       greeting: current.greeting,
@@ -1978,6 +2488,9 @@
       next.job.url + `#jobbot_auto=auto_send&jobbot_run=${encodeURIComponent(state.run)}${jobParam}`;
   }
 
+  /**
+   * 从当前 URL 解析平台岗位编号。
+  */
   function pageJobId() {
     if (IS_51JOB) {
       const match = location.pathname.match(/\/[^/]+\/([^/]+)\.html/);
@@ -1999,6 +2512,14 @@
   // BEGIN autoSendEntryAction —— 纯函数，data/verify-20261104/entry-guard-teeth.mjs 按这对标记切回原文直接跑
   // auto_send 只能从 /job_detail/ 页手工起（init 里没有按钮替你算入口），点的是「当前页」的沟通按钮、
   // 记的却是「计划里第 index 条」的岗位 ⇒ 入口页与岗位对不上就会把 A 的招呼语发给 B。
+  /**
+   * 校验发送入口页与目标岗位是否一致并决定动作。
+   * @param {string} pageId 当前页面岗位编号。
+   * @param {string} jobId 岗位编号。
+   * @param {string} jobUrl 目标岗位 URL。
+   * @param {string} run 运行标识。
+   * @param {string} navigatedFor 已导航过的岗位编号。
+  */
   function autoSendEntryAction(pageId, jobId, jobUrl, run, navigatedFor) {
     if (!jobId || !jobUrl || pageId === jobId) return { action: "proceed" };
     if (navigatedFor === jobId) return { action: "skip", reason: "已跳转一次仍未落到该岗位详情页，不发送" };
@@ -2010,6 +2531,10 @@
   // END autoSendEntryAction
 
   // BEGIN autoSendDuplicateAction —— 纯函数，data/verify-20261104/send-dedupe-teeth.mjs 按标记切回原文
+  /**
+   * 将发送前评分响应转换为继续或跳过的动作。
+   * @param {object} result 评分或检查结果。
+  */
   function autoSendDuplicateAction(result) {
     if (!result || result.ok !== true) {
       return { action: "skip", reason: "发送前去重检查失败" };
@@ -2027,6 +2552,9 @@
   }
   // END autoSendDuplicateAction
 
+  /**
+   * 在 51job 投递成功页确认并推进自动发送状态。
+  */
   async function job51ApplySuccess() {
     const stored = await chrome.storage.local.get(["pendingChat", AUTO_SEND_KEY]);
     const pending = stored.pendingChat;
@@ -2037,6 +2565,10 @@
     await autoSendAdvance(sendState, true, "", "sent");
   }
 
+  /**
+   * 在 51job 选择对应地区附件简历并确认投递。
+   * @param {object} current 当前标签页状态。
+  */
   async function job51Apply(current) {
     const button = findChatButton();
     if (!button) return { ok: false, error: "未找到 51job 投递按钮" };
@@ -2065,12 +2597,18 @@
     if (!dialog) return { ok: false, error: "51job 未出现附件简历选择框" };
     const wantLocal = String(current.job.searchCity || current.job.area || "").includes("大连");
     const resume = Array.from(dialog.querySelectorAll(".attachment_item, .resume_pop .resuSel"))
-      .find((el) => el.innerText.includes(wantLocal ? "孙文昆-大连" : "孙文昆-北上广深"));
+      .find(/**
+        * 按条件筛选或检查集合元素。
+        * @param {Element} el 目标 DOM 元素。
+        */ (el) => el.innerText.includes(wantLocal ? "孙文昆-大连" : "孙文昆-北上广深"));
     if (!resume) return { ok: false, error: "51job 未找到对应地区的附件简历" };
     (resume.querySelector(".radio") || resume).click();
     await sleep(300);
     const confirm = Array.from(dialog.querySelectorAll("button, a, div, span"))
-      .filter((el) => visible(el) && text(el).trim() === "发送")
+      .filter(/**
+        * 按条件筛选或检查集合元素。
+        * @param {Element} el 目标 DOM 元素。
+        */ (el) => visible(el) && text(el).trim() === "发送")
       .pop();
     if (!confirm) return { ok: false, error: "51job 未找到附件简历发送按钮" };
     zhaopinChatActivation(confirm);
@@ -2083,13 +2621,23 @@
     return { ok: false, error: "51job 投递后 30 秒未确认成功" };
   }
 
+  /**
+   * 在发送锁内执行当前岗位的自动发送。
+   * @param {object} state 自动任务状态对象。
+  */
   async function autoSendCurrent(state) {
-    await withAutoSendLock(state, async () => {
+    await withAutoSendLock(state, /**
+      * 在发送锁内执行当前发送步骤。
+      */ async () => {
       state = await waitForAutoSendTurn(state);
       await autoSendCurrentUnlocked(state);
     });
   }
 
+  /**
+   * 执行单条自动发送的入口校验、去重与发送流程。
+   * @param {object} state 自动任务状态对象。
+  */
   async function autoSendCurrentUnlocked(state) {
     const current = state.jobs[state.index];
     if (!current) {
@@ -2179,7 +2727,10 @@
     if (modal) {
       const cands = Array.from(modal.querySelectorAll("a,button,div,span"))
         .filter(visible)
-        .map((el) => `${el.tagName}:${text(el).slice(0, 12)}`)
+        .map(/**
+          * 将集合元素转换为所需数据。
+          * @param {Element} el 目标 DOM 元素。
+          */ (el) => `${el.tagName}:${text(el).slice(0, 12)}`)
         .slice(0, 12);
       state.sendDiag = {
         modal: modal.outerHTML.slice(0, 2000),
@@ -2196,39 +2747,54 @@
       continueButton = modal.querySelector('[ka="dialog_confirm"]');
       if (!continueButton || !visible(continueButton)) {
         continueButton = Array.from(modal.querySelectorAll("a,button,div,span"))
-          .filter((el) => visible(el) && text(el).trim() === "继续沟通")
+          .filter(/**
+            * 按条件筛选或检查集合元素。
+            * @param {Element} el 目标 DOM 元素。
+            */ (el) => visible(el) && text(el).trim() === "继续沟通")
           .pop();
       }
     }
     if (!continueButton) {
       continueButton = qa("a,button,div,span").find(
-        (el) => visible(el) && text(el).trim() === "继续沟通"
-      );
-    }
-    if (continueButton) {
-      setStatus("已发送默认招呼，进入聊天…");
-      continueButton.click();
-      await sleep(2500);
-    }
-    if (IS_ZHAOPIN && location.hostname !== "i.zhaopin.com") {
-      setStatus("等待聊天页发送 AI 招呼…");
-      await armSendWatchdog(state.index, current.job.id, state.run);
-      return;
-    }
-    if (await sendHere(current.greeting)) {
-      await autoSendAdvance(state, true, "");
-      return;
-    }
-    setStatus("等待聊天页发送 AI 招呼…");
-    await armSendWatchdog(state.index, current.job.id, state.run);
-  }
+  /**
+   * 按条件筛选或检查集合元素。
+   * @param {Element} el 目标 DOM 元素。
+   */ (el) => visible(el) && text(el).trim() === "继续沟通"
+   );
+   }
+   if (continueButton) {
+   setStatus("已发送默认招呼，进入聊天…");
+   continueButton.click();
+   await sleep(2500);
+   }
+   if (IS_ZHAOPIN && location.hostname !== "i.zhaopin.com") {
+   setStatus("等待聊天页发送 AI 招呼…");
+   await armSendWatchdog(state.index, current.job.id, state.run);
+   return;
+   }
+   if (await sendHere(current.greeting)) {
+   await autoSendAdvance(state, true, "");
+   return;
+   }
+   setStatus("等待聊天页发送 AI 招呼…");
+   await armSendWatchdog(state.index, current.job.id, state.run);
+   }
 
-  // BEGIN autoSendCanResume
+   // BEGIN autoSendCanResume
+   /**
+    * 判断自动发送是否可在连接断开后恢复。
+    * @param {object} state 自动任务状态对象。
+    * @param {string} runId 运行标识。
+  */
   function autoSendCanResume(state, runId) {
     return state.run === runId && state.error === "Could not establish connection. Receiving end does not exist.";
   }
   // END autoSendCanResume
 
+  /**
+   * 从自动计划初始化或恢复发送状态。
+   * @param {URLSearchParams} params URL 查询参数。
+  */
   async function autoSendInit(params) {
     let state = null;
     try {
@@ -2278,15 +2844,26 @@
     }
   }
 
+  /**
+   * 保存发送预检状态。
+   * @param {object} state 自动任务状态对象。
+  */
   async function savePreview(state) {
     await chrome.storage.local.set({ [PREVIEW_KEY]: state });
   }
 
+  /**
+   * 结束发送预检并导出检查结果。
+   * @param {object} state 自动任务状态对象。
+  */
   async function finishPreview(state) {
     state.active = false;
     state.finished_at = new Date().toISOString();
     await savePreview(state);
-    const missing = state.records.filter((r) => !r.button).length;
+    const missing = state.records.filter(/**
+      * 按条件筛选或检查集合元素。
+      * @param {*} r r 参数。
+      */ (r) => !r.button).length;
     await chrome.runtime.sendMessage({
       type: "download",
       filename: "jobbot-auto-send-preview.json",
@@ -2305,6 +2882,10 @@
     setStatus(`预检完成：${state.jobs.length} 条，缺按钮 ${missing}`);
   }
 
+  /**
+   * 推进发送预检到下一个岗位或完成。
+   * @param {object} state 自动任务状态对象。
+  */
   async function advancePreview(state) {
     state.index += 1;
     if (state.index >= state.jobs.length) {
@@ -2319,6 +2900,10 @@
       next.job.url + `#jobbot_auto=auto_preview&jobbot_run=${encodeURIComponent(state.run)}`;
   }
 
+  /**
+   * 检查当前岗位的沟通按钮并记录预检结果。
+   * @param {object} state 自动任务状态对象。
+  */
   async function previewCurrent(state) {
     const current = state.jobs[state.index];
     ensurePanel();
@@ -2327,15 +2912,24 @@
     setStatus(`预检 ${state.index + 1}/${state.jobs.length}`);
     await sleep(1000);
     const candidates = qa(".btn-startchat, .op-btn-chat").filter(visible);
-    const button = candidates.find((el) =>
-      ["立即沟通", "继续沟通"].some((label) => text(el).includes(label))
+    const button = candidates.find(/**
+      * 按条件筛选或检查集合元素。
+      * @param {Element} el 目标 DOM 元素。
+      */ (el) =>
+      ["立即沟通", "继续沟通"].some(/**
+        * 按条件筛选或检查集合元素。
+        * @param {*} label label 参数。
+        */ (label) => text(el).includes(label))
     );
     state.records.push({
       job: current.job,
       greeting: current.greeting,
       button: button ? text(button) : "",
       button_class: button ? button.className : "",
-      buttons_found: candidates.map((el) => text(el)),
+      buttons_found: candidates.map(/**
+        * 将集合元素转换为所需数据。
+        * @param {Element} el 目标 DOM 元素。
+        */ (el) => text(el)),
       url: location.href,
       time: new Date().toISOString(),
     });
@@ -2343,6 +2937,10 @@
     await advancePreview(state);
   }
 
+  /**
+   * 从自动计划初始化或恢复发送预检。
+   * @param {URLSearchParams} params URL 查询参数。
+  */
   async function autoPreviewInit(params) {
     const run = params.get("jobbot_run") || "";
     const stored = await chrome.storage.local.get([PREVIEW_KEY, AUTO_KEY]);
@@ -2363,6 +2961,9 @@
     await previewCurrent(state);
   }
 
+  /**
+   * 探测沟通按钮弹窗并导出页面 HTML。
+  */
   async function modalProbe() {
     ensurePanel();
     await waitFor(".btn-startchat, .op-btn-chat", 15000);
@@ -2379,7 +2980,10 @@
     if (modal) {
       const continueButton = Array.from(
         modal.querySelectorAll("a,button,div,span")
-      ).find((el) => visible(el) && text(el).includes("继续沟通"));
+      ).find(/**
+        * 按条件筛选或检查集合元素。
+        * @param {Element} el 目标 DOM 元素。
+        */ (el) => visible(el) && text(el).includes("继续沟通"));
       if (continueButton) {
         setStatus("点击继续沟通");
         continueButton.click();
@@ -2390,6 +2994,9 @@
     await downloadHtml();
   }
 
+  /**
+   * 处理聊天页的待发送会话或手动确认流程。
+  */
   async function handleChatPage() {
     const { pendingChat, chatDumpRequested } = await chrome.storage.local.get([
       "pendingChat",
@@ -2414,7 +3021,9 @@
         const stored = await chrome.storage.local.get(AUTO_SEND_KEY);
         sendState = stored[AUTO_SEND_KEY];
       }
-      await withAutoSendLock(sendState || { run: `pending:${pendingChat.job.id}` }, async () => {
+      await withAutoSendLock(sendState || { run: `pending:${pendingChat.job.id}` }, /**
+        * 在发送锁内执行当前发送步骤。
+        */ async () => {
         if (sendState) sendState = await waitForAutoSendTurn(sendState);
         const ok = await sendHere(state.greeting);
         if (pendingChat.autoSend) {
@@ -2433,6 +3042,9 @@
       });
     } else {
       setStatus("聊天页：请确认后点击发送");
+      /**
+       * 处理面板发送按钮点击。
+      */
       q("#jb-send", panelEl).onclick = async () => {
         const ok = await sendHere(state.greeting);
         await finish(ok ? "sent" : "unconfirmed", ok ? "" : "未确认到消息气泡");
@@ -2440,6 +3052,10 @@
     }
   }
 
+  /**
+   * 执行旧的单岗位自动计划、发送或聊天恢复模式。
+   * @param {string} mode 自动运行模式。
+  */
   async function runAuto(mode) {
     if (IS_51JOB) {
       if (!location.pathname.startsWith("/pc/search")) return;
@@ -2541,6 +3157,9 @@
     }
   }
 
+  /**
+   * 在智联聊天页恢复并完成待发送招呼语。
+  */
   async function zhaopinChatResume() {
     const stored = await chrome.storage.local.get(["pendingChat", AUTO_SEND_KEY]);
     const pending = stored.pendingChat;
@@ -2556,6 +3175,9 @@
     );
   }
 
+  /**
+   * 判断当前页面是否为对应平台的职位搜索页。
+  */
   function isSearchPage() {
     if (IS_51JOB) return location.hostname === "we.51job.com" && location.pathname.startsWith("/pc/search");
     return IS_ZHAOPIN
@@ -2563,11 +3185,17 @@
       : location.pathname.includes("/web/geek/job");
   }
 
+  /**
+   * 判断当前页面是否为对应平台的职位详情页。
+  */
   function isDetailPage() {
     if (IS_51JOB) return location.hostname === "jobs.51job.com" && /\/[^/]+\/[^/]+\.html/.test(location.pathname);
     return IS_ZHAOPIN ? location.pathname.includes("/jobdetail/") : location.pathname.includes("/job_detail/");
   }
 
+  /**
+   * 解析 URL 模式并分发内容脚本入口。
+  */
   async function init() {
     ensurePanel();
     const params = new URLSearchParams(location.hash.replace(/^#/, ""));
@@ -2657,7 +3285,10 @@
     setStatus("待命");
   }
 
-  init().catch((error) => {
+  init().catch(/**
+    * 捕获异步失败并执行降级或记录处理。
+    * @param {Error} error 捕获到的错误对象。
+    */ (error) => {
     console.error(error);
     try {
       setStatus(`错误：${error}`);

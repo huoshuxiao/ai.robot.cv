@@ -1,3 +1,5 @@
+"""验证 BOSS Playwright 适配器在本地站点上的端到端行为。"""
+
 from __future__ import annotations
 
 import threading
@@ -69,6 +71,7 @@ HOME_PAGE = "<html><body><div class='user-nav'>我的简历</div></body></html>"
 
 
 def _browser_ready() -> bool:
+    """提供 _browser_ready 辅助逻辑。"""
     try:
         from playwright.sync_api import sync_playwright
     except ImportError:
@@ -93,6 +96,11 @@ class _Handler(BaseHTTPRequestHandler):
     routes: dict[str, str] = {}
 
     def do_GET(self):
+        """实现测试替身的 do_GET 方法。
+
+        Args:
+            self: 当前测试类实例。
+        """
         body = self.routes.get(self.path.split("?")[0])
         if body is None:
             self.send_response(404)
@@ -106,11 +114,18 @@ class _Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def log_message(self, *args: Any) -> None:
+        """实现测试替身的 log_message 方法。
+
+        Args:
+            self: 当前测试类实例。
+            *args: 可变位置参数。
+        """
         return None
 
 
 @pytest.fixture
 def local_site():
+    """提供 local_site 测试夹具。"""
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
     base = f"http://127.0.0.1:{httpd.server_port}"
     _Handler.routes = {
@@ -130,6 +145,12 @@ def local_site():
 
 @pytest.mark.skipif(not _browser_ready(), reason="需要可用的 Chromium")
 def test_boss_adapter_playwright_end_to_end(local_site, tmp_path):
+    """验证 boss adapter playwright end to end 的预期行为。
+
+    Args:
+        local_site: 本地测试站点夹具。
+        tmp_path: pytest 提供的临时目录路径。
+    """
     cfg = load_config(ROOT / "config" / "config.yaml")
     profile = load_profile(cfg.profile_path)
 

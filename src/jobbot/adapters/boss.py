@@ -1,3 +1,5 @@
+"""实现 BOSS 直聘页面解析、浏览器操作、登录检查和招呼语发送。"""
+
 from __future__ import annotations
 
 import os
@@ -28,6 +30,16 @@ LOGIN_COOKIES = ("zp_token", "geek_zp_token", "zp_at")
 
 
 def load_selectors(path: Path) -> dict[str, Any]:
+    """从 YAML 文件加载并校验平台页面选择器。
+
+    Args:
+        path: 文件或目录路径。
+
+    Returns:
+        选择器配置字典。
+
+    Raises:
+        AdapterError: 文件不存在、读取失败或顶层内容不是映射。"""
     data = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
     if not isinstance(data, dict):
         raise AdapterError(f"选择器配置非法：{path}")
@@ -35,12 +47,27 @@ def load_selectors(path: Path) -> dict[str, Any]:
 
 
 def _text(element) -> str:
+    """提取元素文本并压缩连续空白。
+
+    Args:
+        element: BeautifulSoup 元素，允许为 None。
+
+    Returns:
+        压缩空白后的文本，元素为空时返回空串。"""
     if element is None:
         return ""
     return re.sub(r"\s+", " ", element.get_text(" ", strip=True)).strip()
 
 
 def _select_text(root, selector: str | None) -> str:
+    """按 CSS 选择器提取文本，选择器缺失时返回空串。
+
+    Args:
+        root: 执行选择器查询的根元素。
+        selector: CSS 选择器；为空时不查询。
+
+    Returns:
+        选择器命中元素的文本，未命中时返回空串。"""
     if not selector:
         return ""
     return _text(root.select_one(selector))
@@ -52,6 +79,16 @@ def parse_job_cards(
     selectors: dict[str, Any],
     base_url: str = "https://www.zhipin.com",
 ) -> list[Job]:
+    """解析 BOSS 搜索页职位卡并转换为职位模型。
+
+    Args:
+        html: 页面 HTML 文本。
+        platform: 平台配置对象或平台标识。
+        selectors: 页面选择器与登录、风控标记配置。
+        base_url: 用于拼接职位详情链接的平台基础 URL。
+
+    Returns:
+        按页面顺序排列且职位 ID 去重的职位列表。"""
     soup = BeautifulSoup(html, "html.parser")
     sel = selectors.get("search", {})
     jobs: list[Job] = []
@@ -96,6 +133,15 @@ def parse_job_cards(
 
 
 def parse_job_detail(html: str, job: Job, selectors: dict[str, Any]) -> Job:
+    """解析 BOSS 详情页并返回补充后的职位副本。
+
+    Args:
+        html: 页面 HTML 文本。
+        job: 待搜索、补充或发送的职位。
+        selectors: 页面选择器与登录、风控标记配置。
+
+    Returns:
+        保留原对象未更新字段的职位副本。"""
     soup = BeautifulSoup(html, "html.parser")
     sel = selectors.get("detail", {})
     desc_el = soup.select_one(sel["description"]) if sel.get("description") else None
@@ -122,6 +168,15 @@ def parse_job_detail(html: str, job: Job, selectors: dict[str, Any]) -> Job:
 
 
 def detect_guard(html: str, url: str, selectors: dict[str, Any]) -> str | None:
+    """根据 URL、选择器和页面文本识别登录墙或风控状态。
+
+    Args:
+        html: 页面 HTML 文本。
+        url: 请求或页面 URL。
+        selectors: 页面选择器与登录、风控标记配置。
+
+    Returns:
+        login、captcha、risk 或 None。"""
     guard = selectors.get("guard", {})
     for marker in guard.get("login_url_markers", []):
         if marker in url:
@@ -147,6 +202,16 @@ def detect_guard(html: str, url: str, selectors: dict[str, Any]) -> str | None:
 
 
 def detect_login_state(html: str, url: str, cookies: set[str], selectors: dict[str, Any]) -> bool:
+    """综合 Cookie、登录墙和页面标记判断 BOSS 登录状态。
+
+    Args:
+        html: 页面 HTML 文本。
+        url: 请求或页面 URL。
+        cookies: 当前浏览器 Cookie 名称集合。
+        selectors: 页面选择器与登录、风控标记配置。
+
+    Returns:
+        True 表示登录态有效。"""
     state = detect_guard(html, url, selectors)
     if state in ("login", "captcha", "risk"):
         return False
@@ -160,6 +225,7 @@ def detect_login_state(html: str, url: str, cookies: set[str], selectors: dict[s
 
 
 class BossAdapter(BaseAdapter):
+    """使用 Playwright 操作 BOSS 直聘完成搜索、详情读取和招呼语发送。"""
     name = "boss"
 
     def __init__(
@@ -169,6 +235,16 @@ class BossAdapter(BaseAdapter):
         debug_dir: Path | None = None,
         **kwargs,
     ):
+        """初始化 BOSS 选择器、浏览器参数、调试目录和导航限速器。
+
+        Args:
+            headless: 是否无头运行；为 None 时使用全局配置。
+            debug_dir: 页面调试现场的保存目录。
+            args: 透传给父类或标准处理器的位置参数。
+            kwargs: 透传给父类初始化器的关键字参数。
+
+        Raises:
+            AdapterError: 平台未配置选择器文件。"""
         super().__init__(*args, **kwargs)
         if not self.platform.selectors:
             raise AdapterError("boss 平台缺少 selectors 配置")
@@ -184,6 +260,10 @@ class BossAdapter(BaseAdapter):
         self._page = None
 
     def _start(self) -> None:
+        """懒启动 Playwright 和持久化浏览器上下文。
+
+        Raises:
+            AdapterError: 缺少 Playwright、用户目录或可用 Chromium，或浏览器启动失败。"""
         if self._ctx is not None:
             return
         try:
@@ -232,6 +312,7 @@ class BossAdapter(BaseAdapter):
         self._page = self._ctx.pages[0] if self._ctx.pages else self._ctx.new_page()
 
     def _stop_driver(self) -> None:
+        """停止 Playwright 驱动并清空引用。"""
         try:
             if self._pw is not None:
                 self._pw.stop()
@@ -240,6 +321,17 @@ class BossAdapter(BaseAdapter):
         self._pw = None
 
     def _content(self, attempts: int = 5, delay_ms: int = 600) -> str:
+        """读取当前页面 HTML，跳转期间有限重试并保留兜底路径。
+
+        Args:
+            attempts: 读取页面内容的最大重试次数。
+            delay_ms: 每次页面读取重试前的等待毫秒数。
+
+        Returns:
+            当前页面 HTML。
+
+        Raises:
+            AdapterError: 浏览器未启动或页面跳转后仍无法读取 HTML。"""
         if self._page is None:
             raise AdapterError("浏览器尚未启动")
         last_error: Exception | None = None
@@ -258,6 +350,10 @@ class BossAdapter(BaseAdapter):
             raise AdapterError(f"页面仍在跳转，无法读取内容：{last_error or exc}") from exc
 
     def _guard(self) -> None:
+        """检查当前页面，遇到登录失效或风控时立即停机。
+
+        Raises:
+            AdapterError: 浏览器未启动；登录失效或风控时抛出对应子类异常。"""
         if self._page is None:
             raise AdapterError("浏览器尚未启动")
         state = detect_guard(self._content(), self._page.url, self.selectors)
@@ -268,6 +364,13 @@ class BossAdapter(BaseAdapter):
             raise RiskControlDetected("触发验证码/风控，已停机，请人工处理后再运行")
 
     def _goto(self, url: str) -> None:
+        """限速打开页面、等待 DOM 就绪并执行风控检查。
+
+        Args:
+            url: 请求或页面 URL。
+
+        Raises:
+            AdapterError: 浏览器未启动；页面导航失败时也可能抛出 Playwright 异常。"""
         if self._page is None:
             raise AdapterError("浏览器尚未启动")
         self._navigation_limiter.before_action()
@@ -276,6 +379,13 @@ class BossAdapter(BaseAdapter):
         self._guard()
 
     def _dump(self, tag: str) -> str:
+        """保存当前页面截图和 HTML 调试现场。
+
+        Args:
+            tag: 调试现场文件名中的事件标签。
+
+        Returns:
+            调试现场文件名前缀；页面未启动时返回空串。"""
         if self._page is None:
             return ""
         debug_dir = Path(os.environ.get("JOBBOT_DEBUG_DIR", str(self._debug_dir)))
@@ -291,6 +401,10 @@ class BossAdapter(BaseAdapter):
         return str(base)
 
     def check_login(self) -> bool:
+        """通过 Cookie 和首页页面状态检查 BOSS 登录态。
+
+        Returns:
+            True 表示已登录。"""
         self._start()
         assert self._page is not None and self._ctx is not None
         try:
@@ -320,6 +434,16 @@ class BossAdapter(BaseAdapter):
         return logged_in
 
     def login(self, timeout_s: int = 180) -> bool:
+        """打开登录页并轮询 Cookie，等待用户完成扫码登录。
+
+        Args:
+            timeout_s: 等待登录完成的最长秒数。
+
+        Returns:
+            True 表示登录成功。
+
+        Raises:
+            AdapterError: 浏览器关闭或登录超时。"""
         self._start()
         assert self._page is not None
         self._page.goto(self.selectors["login_url"], wait_until="domcontentloaded")
@@ -336,6 +460,13 @@ class BossAdapter(BaseAdapter):
         raise AdapterError(f"登录超时（{timeout_s}s），请重试")
 
     def _wait_for_cards(self) -> bool:
+        """等待搜索页职位卡，并区分空结果与选择器失效。
+
+        Returns:
+            True 表示出现职位卡，False 表示页面显示空结果。
+
+        Raises:
+            SelectorError: 页面既无职位卡也无空结果标记。"""
         assert self._page is not None
         sel = self.selectors.get("search", {})
         try:
@@ -352,11 +483,19 @@ class BossAdapter(BaseAdapter):
         return True
 
     def _current_ids(self) -> set[str]:
+        """读取当前搜索页可见职位的 ID 集合。
+
+        Returns:
+            当前页职位 ID 集合。"""
         assert self._page is not None
         jobs = parse_job_cards(self._content(), self.platform.name, self.selectors)
         return {job.job_id for job in jobs}
 
     def _goto_next_page(self) -> bool:
+        """点击下一页并确认职位集合发生变化。
+
+        Returns:
+            True 表示已确认翻页成功。"""
         assert self._page is not None
         selector = self.selectors.get("search", {}).get("next_page")
         if not selector:
@@ -381,6 +520,10 @@ class BossAdapter(BaseAdapter):
         return False
 
     def search_jobs(self) -> list[Job]:
+        """遍历配置城市和关键词，分页搜索 BOSS 职位。
+
+        Returns:
+            跨城市、关键词和分页去重后的职位列表。"""
         self._start()
         assert self._page is not None
         template = self.selectors["search_url"]
@@ -419,6 +562,16 @@ class BossAdapter(BaseAdapter):
         return jobs
 
     def fetch_detail(self, job: Job) -> Job:
+        """打开 BOSS 职位详情页并解析补充字段。
+
+        Args:
+            job: 待搜索、补充或发送的职位。
+
+        Returns:
+            补充详情后的职位。
+
+        Raises:
+            SelectorError: 详情页缺少职位描述区域。"""
         self._start()
         assert self._page is not None
         self._goto(job.url)
@@ -433,6 +586,15 @@ class BossAdapter(BaseAdapter):
         return parse_job_detail(self._content(), job, self.selectors)
 
     def _await_bubble(self, page, greeting: str, timeout_ms: int = 15000) -> bool:
+        """等待聊天页面出现与招呼语片段匹配的消息气泡。
+
+        Args:
+            page: 执行消息气泡等待的 Playwright 页面。
+            greeting: 准备发送的招呼语正文。
+            timeout_ms: 等待消息气泡的最长毫秒数。
+
+        Returns:
+            True 表示在超时内看到匹配气泡。"""
         selector = self.selectors.get("chat", {}).get("message_item")
         if not selector:
             return False
@@ -446,6 +608,14 @@ class BossAdapter(BaseAdapter):
             return False
 
     def send_greeting(self, job: Job, greeting: str) -> SendResult:
+        """在 BOSS 聊天页发送招呼语，并以消息气泡核验发送结果。
+
+        Args:
+            job: 待搜索、补充或发送的职位。
+            greeting: 准备发送的招呼语正文。
+
+        Returns:
+            发送是否成功及相应证据、错误或人工处理标记。"""
         self._start()
         assert self._page is not None and self._ctx is not None
         page = self._page
@@ -505,6 +675,7 @@ class BossAdapter(BaseAdapter):
             return SendResult(ok=False, error=f"发送异常：{exc}", uncertain=clicked)
 
     def close(self) -> None:
+        """关闭浏览器上下文和 Playwright 驱动。"""
         try:
             if self._ctx is not None:
                 self._ctx.close()

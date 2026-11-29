@@ -47,12 +47,15 @@ from jobbot.cli import _login_cookie_present, build_plan_url  # noqa: E402
 from jobbot.config import ConfigError, load_config  # noqa: E402
 
 PY = str(ROOT / ".venv" / "bin" / "python")
+if not Path(PY).exists():
+    PY = sys.executable
 LOGS = ROOT / "logs"
 EXT = ROOT / "extension"
 _OWNED_PROCESSES: list[subprocess.Popen] = []
 
 
 def stop_owned_processes() -> None:
+    """停止并回收当前启动器创建的子进程。"""
     while _OWNED_PROCESSES:
         proc = _OWNED_PROCESSES.pop()
         try:
@@ -74,10 +77,20 @@ atexit.register(stop_owned_processes)
 
 
 def log(msg: str) -> None:
+    """输出带启动器前缀的日志信息。
+
+    Args:
+        msg: 要输出的日志或提示消息。
+    """
     print(f"[start] {msg}", flush=True)
 
 
 def bridge_health(port: int) -> bool:
+    """检查本地 Jobbot 桥的健康状态。
+
+    Args:
+        port: 本地服务使用的端口号。
+    """
     try:
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=3) as r:
             return bool(json.loads(r.read().decode()).get("ok"))
@@ -86,6 +99,12 @@ def bridge_health(port: int) -> bool:
 
 
 def start_bridge(port: int, config_path: str = "config/config.yaml") -> subprocess.Popen | None:
+    """按需启动 Jobbot 桥并等待健康检查通过。
+
+    Args:
+        port: 本地服务使用的端口号。
+        config_path: Jobbot 配置文件的路径。
+    """
     if bridge_health(port):
         log(f"桥已在 127.0.0.1:{port} 跑着，复用")
         return None
@@ -107,6 +126,11 @@ def start_bridge(port: int, config_path: str = "config/config.yaml") -> subproce
 
 
 def use_extension_storage(profile_dir: Path) -> None:
+    """选择浏览器扩展最新的 LevelDB 日志作为状态读取来源。
+
+    Args:
+        profile_dir: 浏览器用户数据目录。
+    """
     logs = sorted(
         (profile_dir / "Default" / "Local Extension Settings").glob("*/*.log"),
         key=lambda path: path.stat().st_mtime,
@@ -118,6 +142,11 @@ def use_extension_storage(profile_dir: Path) -> None:
 
 
 def _process_cmdline(pid: int) -> str:
+    """读取指定进程的命令行文本。
+
+    Args:
+        pid: 进程标识符。
+    """
     try:
         return Path(f"/proc/{pid}/cmdline").read_bytes().decode("utf-8", "ignore").replace("\0", " ")
     except OSError:
@@ -125,6 +154,7 @@ def _process_cmdline(pid: int) -> str:
 
 
 def watchdog_pids() -> list[int]:
+    """查找当前系统中的存储看门狗进程。"""
     found = []
     for entry in Path("/proc").iterdir():
         if not entry.name.isdigit():
@@ -135,10 +165,12 @@ def watchdog_pids() -> list[int]:
 
 
 def watchdog_running() -> bool:
+    """判断存储看门狗是否正在运行。"""
     return bool(watchdog_pids())
 
 
 def other_runner_pids() -> list[int]:
+    """查找除当前进程祖先链外的其他启动器进程。"""
     ancestors = set()
     pid = os.getpid()
     while pid > 1 and pid not in ancestors:
@@ -162,6 +194,7 @@ def other_runner_pids() -> list[int]:
 
 
 def stop_stale_watchdogs() -> None:
+    """停止无其他启动器使用的旧看门狗进程。"""
     for pid in watchdog_pids():
         try:
             os.kill(pid, 15)
@@ -179,6 +212,7 @@ def stop_stale_watchdogs() -> None:
 
 
 def start_watchdog() -> subprocess.Popen | None:
+    """按需启动存储看门狗并登记其进程句柄。"""
     if watchdog_pids():
         if other_runner_pids():
             log("看门狗已在跑，其他 runner 正在使用，复用")
@@ -202,6 +236,7 @@ def start_watchdog() -> subprocess.Popen | None:
 
 
 def no_new_privs() -> bool:
+    """检查当前进程是否启用了 NoNewPrivs 限制。"""
     try:
         for line in Path("/proc/self/status").read_text().splitlines():
             if line.startswith("NoNewPrivs:"):
@@ -212,6 +247,12 @@ def no_new_privs() -> bool:
 
 
 def launch_browser(url: str, profile_dir: Path) -> None:
+    """使用指定用户目录和扩展启动浏览器。
+
+    Args:
+        url: 请求或浏览器打开的地址。
+        profile_dir: 浏览器用户数据目录。
+    """
     exe = os.environ.get("JOBBOT_CHROMIUM", "").strip() or find_system_chromium()
     if not exe:
         raise SystemExit("[拒绝] 未找到 Chromium/Chrome，设 JOBBOT_CHROMIUM 指向浏览器")
@@ -233,7 +274,14 @@ def launch_browser(url: str, profile_dir: Path) -> None:
 
 
 def wait_run(key: str, run_id: str, timeout: int, after: str = "") -> dict | None:
-    """轮询扩展存储，直到该 run 出现且 active=False（收官）。run_id 唯一，旧态不会误匹配。"""
+    """轮询扩展存储，直到该 run 出现且 active=False（收官）。run_id 唯一，旧态不会误匹配。
+
+Args:
+    key: 要读取、写入或检索的状态键。
+    run_id: 本次运行的唯一标识。
+    timeout: 等待操作完成的超时秒数。
+    after: 用于排除旧状态的更新时间戳。
+    """
     deadline = time.monotonic() + timeout
     seen = False
     stall_warned = False
@@ -264,6 +312,12 @@ def wait_run(key: str, run_id: str, timeout: int, after: str = "") -> dict | Non
 
 
 def auto_send_url(results: list, run_id: str) -> str | None:
+    """从已通过合规检查的职位中构造自动发送页面地址。
+
+    Args:
+        results: 职位评估或发送结果列表。
+        run_id: 本次运行的唯一标识。
+    """
     for r in results:
         j = r.get("job") or {}
         if r.get("passed") and j.get("url"):
@@ -273,6 +327,12 @@ def auto_send_url(results: list, run_id: str) -> str | None:
 
 
 def selected_platform_names(cfg, selector: str | None) -> list[str]:
+    """解析并校验本次要运行的平台名称。
+
+    Args:
+        cfg: 已加载的 Jobbot 配置对象。
+        selector: 逗号分隔的平台选择器；为空时使用全部启用平台。
+    """
     if not selector:
         names = cfg.enabled_platforms()
     else:
@@ -286,6 +346,11 @@ def selected_platform_names(cfg, selector: str | None) -> list[str]:
 
 
 def close_profile_browser(profile_dir: Path) -> None:
+    """关闭占用指定浏览器用户目录的旧进程。
+
+    Args:
+        profile_dir: 浏览器用户数据目录。
+    """
     holders = find_profile_instances(profile_dir)
     if not holders:
         return
@@ -302,6 +367,12 @@ def close_profile_browser(profile_dir: Path) -> None:
 
 
 def open_plan_browser(url: str, profile_dir: Path) -> None:
+    """打开职位计划页面并等待页面完成初始加载。
+
+    Args:
+        url: 请求或浏览器打开的地址。
+        profile_dir: 浏览器用户数据目录。
+    """
     launch_browser(url, profile_dir)
     time.sleep(3)
 
@@ -314,6 +385,16 @@ def run_platform_worker(
     port: int,
     timeout: int,
 ) -> dict:
+    """在独立进程中执行单个平台的计划与可选发送流程。
+
+    Args:
+        config_path: Jobbot 配置文件的路径。
+        platform_name: 要执行的平台名称。
+        send: 是否执行外发流程。
+        limit: 本次运行允许处理的职位数量上限。
+        port: 本地服务使用的端口号。
+        timeout: 等待操作完成的超时秒数。
+    """
     try:
         cfg = load_config(config_path)
         pc = cfg.platform(platform_name)
@@ -387,6 +468,13 @@ def run_platform_worker(
 
 
 def run_platforms_parallel(cfg, names: list[str], args) -> list[dict]:
+    """并行执行多个平台流程并按配置顺序汇总结果。
+
+    Args:
+        cfg: 已加载的 Jobbot 配置对象。
+        names: 平台名称或对象名称列表。
+        args: 解析后的命令行参数对象。
+    """
     results = []
     with ProcessPoolExecutor(max_workers=len(names)) as pool:
         futures = {
@@ -413,7 +501,9 @@ def run_platforms_parallel(cfg, names: list[str], args) -> list[dict]:
 
 def cleanup_downloads() -> None:
     """收腿：删掉扩展下载到 ~/Downloads 的本工具产物（jobbot-auto-plan*.json / jobbot-auto-send-result*.json）。
-    只删 `jobbot-*.json` 前缀的文件，绝不碰用户其它下载；删不掉的逐个报出来、不抛。"""
+
+只删 `jobbot-*.json` 前缀的文件，绝不碰用户其它下载；删不掉的逐个报出来、不抛。
+    """
     dl = Path.home() / "Downloads"
     if not dl.is_dir():
         log("收腿：~/Downloads 不存在，跳过")
@@ -435,17 +525,22 @@ def cleanup_downloads() -> None:
 def refresh_report(cfg, start_day=None, start_dt=None) -> None:
     """收尾二：把这一场**涉及的那些天**的日报各刷一遍（每天＝"全部"＋当天真出现过的那个平台各一份）。
 
-    为什么参数是"起场日"而不是只刷 `date.today()`：台账按
-    `substr(COALESCE(sent_at, created_at), 1, 10)` 归日 ⇒ **夜里落库、零点后收腿**的那几行归昨天，
-    只刷今天＝今天落一份"当天无记录"空壳、昨天那份停在上一场的旧内容。
-    11-18 00:13 那一场就是这么收的腿（`reports/jobbot-report-2026-11-18-all.md` 340 字节空壳、
-    11-17 那两份停在 10:50:00）；不过那一场**台账零新增**（发送腿没起、planned 行也不入库），
-    所以实际没漏掉任何一行——这一条修的是形状，不是当晚已发生的损失。
+Args:
+    cfg: 已加载的 Jobbot 配置对象。
+    start_day: 本场运行开始的日期。
+    start_dt: 本场运行开始的带时区时间。
 
-    为什么能连着跑多次：`write_daily_report` 是整文件覆写、不是追加 ⇒ 同一天里第 N 次跑只会把
-    当天那几份刷新到最新台账，不会把行叠两遍、也不会越跑越多份文件。
-    为什么不能因为它把整场失败：外发在这一步之前已经发生完了，日报只是把台账读出来排版；
-    所以这里的异常只报一行并给出手动补的命令，不改退出码。
+为什么参数是"起场日"而不是只刷 `date.today()`：台账按
+`substr(COALESCE(sent_at, created_at), 1, 10)` 归日 ⇒ **夜里落库、零点后收腿**的那几行归昨天，
+只刷今天＝今天落一份"当天无记录"空壳、昨天那份停在上一场的旧内容。
+11-18 00:13 那一场就是这么收的腿（`reports/jobbot-report-2026-11-18-all.md` 340 字节空壳、
+11-17 那两份停在 10:50:00）；不过那一场**台账零新增**（发送腿没起、planned 行也不入库），
+所以实际没漏掉任何一行——这一条修的是形状，不是当晚已发生的损失。
+
+为什么能连着跑多次：`write_daily_report` 是整文件覆写、不是追加 ⇒ 同一天里第 N 次跑只会把
+当天那几份刷新到最新台账，不会把行叠两遍、也不会越跑越多份文件。
+为什么不能因为它把整场失败：外发在这一步之前已经发生完了，日报只是把台账读出来排版；
+所以这里的异常只报一行并给出手动补的命令，不改退出码。
     """
     from datetime import date, datetime
 
@@ -473,7 +568,11 @@ def refresh_report(cfg, start_day=None, start_dt=None) -> None:
 
 
 def 时长字样(秒: float) -> str:
-    """把秒数念成「几小时几分钟几秒」：跑一场两小时以上时，`0:02:00` 那种串会被读错。"""
+    """把秒数念成「几小时几分钟几秒」：跑一场两小时以上时，`0:02:00` 那种串会被读错。
+
+Args:
+    秒: 需要格式化的秒数。
+    """
     秒 = int(round(max(0.0, float(秒))))
     return f"{秒 // 3600} 小时 {(秒 % 3600) // 60} 分钟 {秒 % 60} 秒"
 
@@ -481,8 +580,8 @@ def 时长字样(秒: float) -> str:
 def _main() -> int:
     """外壳只干一件事：给每场记下开始时刻、结束时刻、运行时长（11-18 用户点名要的三样）。
 
-    为什么放在外壳：`_跑` 有 5 条提前 return 的路（登录态缺失、profile 被占、收官失败、发送腿超时…），
-    在里面收尾要写 5 遍、漏一遍就没有结束时间；`finally` 只有一处。
+为什么放在外壳：`_跑` 有 5 条提前 return 的路（登录态缺失、profile 被占、收官失败、发送腿超时…），
+在里面收尾要写 5 遍、漏一遍就没有结束时间；`finally` 只有一处。
     """
     起 = datetime.now().astimezone()
     log(f"[时间] 开始 {起:%Y-%m-%d %H:%M:%S}（{起.tzname()}）")
@@ -495,6 +594,11 @@ def _main() -> int:
 
 
 def _跑(起场时刻) -> int:
+    """解析启动参数并执行桥、看门狗、平台任务、审计与收尾流程。
+
+    Args:
+        起场时刻: 本场运行开始的带时区时间。
+    """
     ap = argparse.ArgumentParser(description="一键启动自动化AI找工作（桥+看门狗+扩展浏览器+auto_plan/可选auto_send）")
     ap.add_argument("--config", default="config/config.yaml")
     ap.add_argument("--platform", default=None,
@@ -579,6 +683,7 @@ def _跑(起场时刻) -> int:
 
 
 def main() -> int:
+    """执行脚本入口流程并返回退出码。"""
     try:
         return _main()
     finally:
@@ -586,6 +691,12 @@ def main() -> int:
 
 
 def _exit_on_signal(signum, _frame) -> None:
+    """将终止信号转换为对应的非零退出码。
+
+    Args:
+        signum: 触发的信号编号。
+        _frame: 信号处理回调收到的当前栈帧。
+    """
     raise SystemExit(128 + signum)
 
 

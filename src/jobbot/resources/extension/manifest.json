@@ -1,0 +1,70 @@
+{
+  "manifest_version": 3,
+  "name": "jobbot assistant",
+  "version": "0.5.77",
+  "description": "BOSS, Zhaopin and 51job real-browser assistant for jobbot",
+  "permissions": [
+    "storage",
+    "downloads",
+    "scripting",
+    "offscreen"
+  ],
+  "host_permissions": [
+    "https://www.zhipin.com/*",
+    "https://www.zhaopin.com/*",
+    "https://i.zhaopin.com/*",
+    "https://sou.zhaopin.com/*",
+    "https://www.51job.com/*",
+    "https://we.51job.com/*",
+    "https://jobs.51job.com/*",
+    "http://127.0.0.1:11434/*",
+    "http://127.0.0.1:8765/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.zhipin.com/web/geek/*",
+        "https://www.zhipin.com/job_detail/*",
+        "https://www.zhaopin.com/jobdetail/*",
+        "https://www.zhaopin.com/jobs/*",
+        "https://i.zhaopin.com/im*",
+        "https://sou.zhaopin.com/*",
+        "https://we.51job.com/pc/search*",
+        "https://jobs.51job.com/*"
+      ],
+      "js": [
+        "profile.js",
+        "content.js"
+      ],
+      "css": [
+        "panel.css"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://www.zhaopin.com/jobs/*",
+        "https://sou.zhaopin.com/*"
+      ],
+      "js": [
+        "zhaopin.js"
+      ],
+      "run_at": "document_idle",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "https://www.zhipin.com/web/geek/*",
+        "https://www.zhipin.com/job_detail/*"
+      ],
+      "js": [
+        "cipher.js"
+      ],
+      "run_at": "document_idle",
+      "world": "MAIN"
+    }
+  ]
+}

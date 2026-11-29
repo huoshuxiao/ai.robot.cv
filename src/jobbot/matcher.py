@@ -1,3 +1,5 @@
+"""实现职位硬闸、薪资与经历解析、规则评分及 AI 分数合并。"""
+
 from __future__ import annotations
 
 import re
@@ -22,10 +24,25 @@ _SINGLE_SALARY_RE = re.compile(r"(\d+(?:\.\d+)?)\s*([万千kK])\s*以上")
 
 
 def _squash(text: str) -> str:
+    """去除空白并忽略大小写，用于统一文本比较。
+
+    Args:
+        text: 待处理文本。
+
+    Returns:
+        统一空白和大小写后的文本。"""
     return re.sub(r"\s+", "", text).casefold()
 
 
 def contains_term(text: str, term: str) -> bool:
+    """忽略空白和大小写判断文本是否包含术语，英文按词边界匹配。
+
+    Args:
+        text: 待处理文本。
+        term: 待匹配的术语。
+
+    Returns:
+        True 表示命中术语。"""
     squashed_term = _squash(term)
     if not squashed_term:
         return False
@@ -38,6 +55,14 @@ def contains_term(text: str, term: str) -> bool:
 
 
 def _to_k(value: float, unit: str | None) -> int:
+    """将万、千、K 或元薪资数值统一换算为 K。
+
+    Args:
+        value: 待校验或转换的原始值。
+        unit: 薪资数值后的单位。
+
+    Returns:
+        以 K 为单位的整数薪资。"""
     if unit == "万":
         return int(round(value * 10))
     if unit == "千":
@@ -50,6 +75,13 @@ def _to_k(value: float, unit: str | None) -> int:
 
 
 def parse_salary(text: str) -> tuple[int, int] | None:
+    """解析薪资区间或以上表述，返回以 K 为单位的上下限。
+
+    Args:
+        text: 待处理文本。
+
+    Returns:
+        (最低 K, 最高 K)；面议或无法解析时返回 None。"""
     text = decode_salary_font(text)
     if not text or "面议" in text:
         return None
@@ -70,6 +102,14 @@ def parse_salary(text: str) -> tuple[int, int] | None:
 
 
 def parse_experience_requirement(tags: Iterable[str], description: str) -> int | None:
+    """从标签或描述解析经验年限要求，区间取上限。
+
+    Args:
+        tags: 职位标签序列。
+        description: 职位描述文本。
+
+    Returns:
+        要求年限；区间取上限，未识别时返回 None。"""
     text = " ".join(t for t in tags if t)
     if not text:
         text = description[:300]
@@ -99,6 +139,13 @@ _WEAKNESS_AXIS_TERMS = {
 
 
 def weakness_axes(weaknesses: Iterable[str]) -> set[str]:
+    """根据简历劣势文本识别年龄、学历和外语硬闸维度。
+
+    Args:
+        weaknesses: 简历劣势文本序列。
+
+    Returns:
+        age、education、language 中已识别维度的集合。"""
     axes: set[str] = set()
     for item in weaknesses:
         squashed = _squash(item)
@@ -109,7 +156,14 @@ def weakness_axes(weaknesses: Iterable[str]) -> set[str]:
 
 
 def parse_age_cap(tags: Iterable[str], description: str) -> int | None:
-    """岗位写明的年龄上限；「25-35岁」取上沿 35，「35岁以下」取 35；未写则 None。"""
+    """岗位写明的年龄上限；「25-35岁」取上沿 35，「35岁以下」取 35；未写则 None。
+
+    Args:
+        tags: 职位标签序列。
+        description: 职位描述文本。
+
+    Returns:
+        岗位年龄上限；未写明时返回 None。"""
     text = " ".join([*(t for t in tags if t), description[:800]])
     range_match = _AGE_RANGE_RE.search(text)
     if range_match:
@@ -156,7 +210,13 @@ def find_hard_requirement(text: str, patterns: Iterable[re.Pattern]) -> str:
     软化词（优先/可接受/不限/放宽/无学位）只在**命中所在小句**内才算软化。原先用 ±12 字窗口，
     会把隔壁括号里的「（口语可沟通者优先）」的「优先」误当软化，吞掉同句「英语读写流利」的硬要求
     （11-11 平台真实漏发）。现在按标点切小句，跨标点不再串味。
-    """
+
+    Args:
+        text: 待处理文本。
+        patterns: 用于硬要求匹配的正则表达式序列。
+
+    Returns:
+        首个未被软化的硬要求原文片段；没有时返回空串。"""
     for pattern in patterns:
         for match in pattern.finditer(text):
             seg_start = max((text.rfind(d, 0, match.start()) for d in _CLAUSE_DELIMS), default=-1)
@@ -201,7 +261,13 @@ _OVERSEAS_ASSIGNMENT_RE = re.compile(
 
 
 def find_foreign_work_location(job: Job) -> str:
-    """只认工作地/派驻说法，不把「日本客户」「海外团队」当工作地。"""
+    """只认工作地/派驻说法，不把「日本客户」「海外团队」当工作地。
+
+    Args:
+        job: 待搜索、补充或发送的职位。
+
+    Returns:
+        明确的工作地或派驻海外表述；没有时返回空串。"""
     location = (job.location or "").strip()
     if location and _FOREIGN_WORK_LOCATION_RE.search(location):
         return location
@@ -217,6 +283,14 @@ def find_foreign_work_location(job: Job) -> str:
 
 
 def _skill_hits(job: Job, skills: Iterable[str]) -> list[str]:
+    """返回职位标题、标签和描述中命中的档案技能。
+
+    Args:
+        job: 待搜索、补充或发送的职位。
+        skills: 招呼语使用的技能序列；为 None 时使用全部技能。
+
+    Returns:
+        按档案技能顺序排列的命中技能列表。"""
     text = " ".join([job.title, *job.tags, job.description])
     hits: list[str] = []
     for skill in skills:
@@ -232,12 +306,24 @@ _BOSS_SALARY_FONT = str.maketrans({chr(0xE031 + i): str(i) for i in range(10)})
 
 
 def decode_salary_font(text: str) -> str:
-    """把 BOSS 薪资字体里的私用区数字还原成 ASCII 数字；其他字符原样保留。"""
+    """把 BOSS 薪资字体里的私用区数字还原成 ASCII 数字；其他字符原样保留。
+
+    Args:
+        text: 待处理文本。
+
+    Returns:
+        还原私用区数字后的薪资文本。"""
     return (text or "").translate(_BOSS_SALARY_FONT)
 
 
 def salary_is_obfuscated(text: str) -> bool:
-    """BOSS 用私有字体画薪资数字：抓到的是 U+E000–F8FF 私用区码位，不是「面议」。"""
+    """BOSS 用私有字体画薪资数字：抓到的是 U+E000–F8FF 私用区码位，不是「面议」。
+
+    Args:
+        text: 待处理文本。
+
+    Returns:
+        True 表示薪资含私用区字符。"""
     return bool(_PUA_RE.search(text or ""))
 
 
@@ -248,7 +334,12 @@ def salary_font_conflict(job: Job) -> str:
     `K`、`·13薪`、空白这些非数字部分两侧本来就可能不一样，按整串比会误报
     （2026-11-04 本地集成夹具就是被重复的一段「·13薪」顶出一条假冲突）。
     表解不出全 10 个数字（基码移出 e031-e03a）时也不报，交给「本机未取到」那一档。
-    """
+
+    Args:
+        job: 待搜索、补充或发送的职位。
+
+    Returns:
+        两套薪资解码不一致的说明；一致或无法比较时返回空串。"""
     raw = job.salary_raw or ""
     if not _PUA_RE.search(raw):
         return ""
@@ -272,6 +363,16 @@ def score_job(job: Job, profile: Profile, search: SearchConfig, city: str) -> Ma
     # 只有 `exclude_keywords_in_jd` 里那几个正文中出现即无歧义的词（工作地、身份、岗位，如「长期驻外」「只招应届」）
     # 才连职位正文一起拦。反例来自当天实跑：正文里的福利条款「保险齐全／健康保险（日本法定社保）」
     # 把富智（12-24K）与大连连英弘（18-22K）两条纯 Java 岗判成 0 分。
+    """执行职位硬闸和规则评分，返回分数、理由、风险及跳过状态。
+
+    Args:
+        job: 待搜索、补充或发送的职位。
+        profile: 候选人简历档案。
+        search: 职位搜索配置。
+        city: 用于地区与薪资硬闸的目标城市。
+
+    Returns:
+        包含分数、理由、风险、命中技能和硬闸状态的 MatchResult。"""
     haystack = " ".join([job.title, job.company, *job.tags])
     for company in search.exclude_companies:
         if contains_term(job.company, company):
@@ -492,6 +593,12 @@ def merge_ai_score(rule_score: int, ai_score: int) -> int:
     """合并分 = 规则分 × 40% + AI 精排分 × 60%（0-100 截断后取整）。
 
     2026-11-10 由 60/40 调成 40/60：把排序话语权交给 AI 精排（用户裁定「排序交给 AI」）。
-    """
+
+    Args:
+        rule_score: 规则评分。
+        ai_score: AI 精排评分。
+
+    Returns:
+        限制在 0-100 的加权取整分数。"""
     merged = round(rule_score * RULE_WEIGHT + max(0, min(100, ai_score)) * AI_WEIGHT)
     return max(0, min(100, merged))

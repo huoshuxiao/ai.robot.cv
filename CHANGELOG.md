@@ -13,6 +13,16 @@
 - **回归**：`tests/test_reporter.py` 31 项通过；最终全量 `pytest` EXIT=0，`--collect-only` 现读 19 个测试文件、437 项。`ruff check src tests start_jobbot.py`、`git diff --check` 均通过。未提交、未 push。
 - **旧 run 退出验收**：用户于 15:27 启动的旧 run `164074` 使用修复前加载的代码。父进程退出时 worker `164077` 仍在，自动清理器据 `runners_remaining=[164077]` 保留看门狗 `121605`，未误杀；待 worker 也退出、`other_runner_pids()` 现读为空后清理残留看门狗。最终回执 `logs/post-run-watchdog-cleanup-20261127-final.json` 现读 `watchdogs_before=[121605] / watchdogs_after=[]`，日志清理前后及停止后 3 秒均为 2482704 字节。本条为未提交履历中的过期“未查”句，已就地更正。
 
+## 2026-11-28 产品化与项目级 Skills
+
+- **版本与入口**：项目版本统一为 `0.5.77`，新增 `jobbot --version`；`pyproject.toml` 提供 `jobbot` console script、dev 构建依赖与递归 package data。
+- **独立工作区**：新增 `jobbot init --path <目录> [--force]`，从包资源生成脱敏 `config/config.yaml`、`config/profile.yaml`、选择器、扩展、`start_jobbot.py` 与验收工具。启动器优先使用工作区 `.venv/bin/python`，不存在时回退当前解释器。
+- **安装包闭环**：wheel 已构建并实测包含 79 个资源文件；从 wheel 安装后 `jobbot --version` 与 `jobbot init` 冒烟通过。`MANIFEST.in` 将技能、选择器、扩展和验收工具纳入源码发行包；清除旧 egg-info 清单后复核 sdist 含 5 个技能且不含个人 `config/config.yaml`、`config/profile.yaml`。
+- **项目级 Skills**：新增 `.qoder/skills/jobbot-setup`、`jobbot-plan`、`jobbot-safe-send`、`jobbot-monitor`、`jobbot-accept`。发送技能要求当前消息明确授权；监控技能附带只读 `scripts/status.py`，输出 runner、桥、看门狗和三平台状态。
+- **文档与自检**：README 增加产品化 Quickstart 与技能表；`doctor` 报告版本并校验 5 项关键产品资源，缺失即返回配置错误。
+- **代码注释**：生产 Python、扩展 JS、工具脚本与测试全部补齐文件功能说明、函数/方法 docstring/JSDoc 和参数说明。新增 `jobbot-accept/scripts/comment_coverage.py` 作为可重复审计尺，最终现读 `python_files=178 / javascript_files=6 / gaps=0`；注释改动经 AST 或 JS AST 等价校验，未改变行为。
+- **最终验收**：全量 `pytest` EXIT=0，`--collect-only` 现读 23 个文件、458 项；Ruff、6 个扩展脚本 `node --check`、`git diff --check` 全通过。wheel `jobbot-0.5.77-py3-none-any.whl` sha256 `743c0e7b…1b979`，sdist `jobbot-0.5.77.tar.gz` sha256 `c2aa47b3…0de1`；从 wheel 安装后版本、init、启动器 `--help` 冒烟通过。未提交、未 push。
+
 ## 2026-11-29 三平台访问限制实测（只计划 3/3/3）
 
 - **配置现读**：三平台启用，默认每轮 3 条；发送间隔 20–45 秒，导航间隔 2–5 秒，扩展 `0.5.77`。按只计划入口执行 `.venv/bin/python start_jobbot.py`，未发送简历或招呼语，台账增量 0。

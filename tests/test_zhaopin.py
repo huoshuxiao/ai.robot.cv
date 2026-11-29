@@ -1,3 +1,5 @@
+"""验证智联解析、平台隔离、扩展交互、自动投递与访问限制。"""
+
 from __future__ import annotations
 
 import json
@@ -46,6 +48,11 @@ DETAIL_HTML = """
 
 
 def test_zhaopin_card_and_detail_parse(cfg):
+    """验证 zhaopin card and detail parse 的预期行为。
+
+    Args:
+        cfg: 已加载的应用配置。
+    """
     selectors = load_selectors(cfg.platform("zhaopin").selectors)
     jobs = parse_job_cards(SEARCH_HTML, "zhaopin", selectors)
     assert [job.job_id for job in jobs] == ["CCZP001J001", "CCZP002J002"]
@@ -60,6 +67,12 @@ def test_zhaopin_card_and_detail_parse(cfg):
 
 
 def test_zhaopin_adapter_factory_does_not_start_browser(cfg, profile):
+    """验证 zhaopin adapter factory does not start browser 的预期行为。
+
+    Args:
+        cfg: 已加载的应用配置。
+        profile: 用于匹配与提示词生成的候选人简历。
+    """
     adapter = _make_adapter(cfg, profile, "zhaopin", headless=True)
     assert isinstance(adapter, ZhaopinAdapter)
     assert adapter.platform.name == "zhaopin"
@@ -67,6 +80,12 @@ def test_zhaopin_adapter_factory_does_not_start_browser(cfg, profile):
 
 
 def test_zhaopin_login_cookie_uses_configured_host(tmp_path, cfg):
+    """验证 zhaopin login cookie uses configured host 的预期行为。
+
+    Args:
+        tmp_path: pytest 提供的临时目录路径。
+        cfg: 已加载的应用配置。
+    """
     profile_dir = tmp_path / "profile"
     db = profile_dir / "Default" / "Network" / "Cookies"
     db.parent.mkdir(parents=True)
@@ -85,6 +104,13 @@ def test_zhaopin_login_cookie_uses_configured_host(tmp_path, cfg):
 
 
 def test_simulate_zhaopin_cli_uses_selected_platform(tmp_cfg, tmp_profile, capsys):
+    """验证 simulate zhaopin cli uses selected platform 的预期行为。
+
+    Args:
+        tmp_cfg: 临时项目加载出的应用配置。
+        tmp_profile: 临时项目加载出的候选人简历。
+        capsys: pytest 提供的标准输出与标准错误捕获夹具。
+    """
     fixture = tmp_cfg.root / "examples" / "zhaopin_simulation_jobs.json"
     storage = Storage(tmp_cfg.storage.db)
     before = storage.status_counts("zhaopin")
@@ -113,6 +139,12 @@ def test_simulate_zhaopin_cli_uses_selected_platform(tmp_cfg, tmp_profile, capsy
 
 
 def test_simulation_platform_quota_is_isolated(tmp_cfg, tmp_profile):
+    """验证 simulation platform quota is isolated 的预期行为。
+
+    Args:
+        tmp_cfg: 临时项目加载出的应用配置。
+        tmp_profile: 临时项目加载出的候选人简历。
+    """
     storage = Storage(tmp_cfg.storage.db)
     job = Job(
         platform="boss", job_id="same-id", title="Java后端开发工程师",
@@ -131,6 +163,12 @@ def test_simulation_platform_quota_is_isolated(tmp_cfg, tmp_profile):
 
 
 def test_bridge_payload_platform_city_and_ledger_are_isolated(tmp_cfg, tmp_profile):
+    """验证 bridge payload platform city and ledger are isolated 的预期行为。
+
+    Args:
+        tmp_cfg: 临时项目加载出的应用配置。
+        tmp_profile: 临时项目加载出的候选人简历。
+    """
     payload = {
         "platform": "zhaopin",
         "job": {
@@ -154,6 +192,11 @@ def test_bridge_payload_platform_city_and_ledger_are_isolated(tmp_cfg, tmp_profi
 
 
 def test_extension_import_uses_selected_platform(tmp_cfg):
+    """验证 extension import uses selected platform 的预期行为。
+
+    Args:
+        tmp_cfg: 临时项目加载出的应用配置。
+    """
     storage = Storage(tmp_cfg.storage.db)
     payload = {
         "run": "zp-import",
@@ -169,6 +212,11 @@ def test_extension_import_uses_selected_platform(tmp_cfg):
 
 
 def test_zhaopin_extension_matches_search_root(tmp_cfg):
+    """验证 zhaopin extension matches search root 的预期行为。
+
+    Args:
+        tmp_cfg: 临时项目加载出的应用配置。
+    """
     root = Path(__file__).resolve().parents[1]
     manifest = json.loads((root / "extension" / "manifest.json").read_text(encoding="utf-8"))
     content = (root / "extension" / "content.js").read_text(encoding="utf-8")
@@ -230,6 +278,11 @@ def test_zhaopin_extension_matches_search_root(tmp_cfg):
 
 
 def test_zhaopin_widget_prechat_checks_job_identity(root):
+    """验证 zhaopin widget prechat checks job identity 的预期行为。
+
+    Args:
+        root: 仓库根目录或测试指定的根路径。
+    """
     import shutil
     import subprocess
 
@@ -291,6 +344,11 @@ def test_zhaopin_widget_prechat_checks_job_identity(root):
 
 
 def test_zhaopin_chat_input_selector_ignores_extension_panel(root):
+    """验证 zhaopin chat input selector ignores extension panel 的预期行为。
+
+    Args:
+        root: 仓库根目录或测试指定的根路径。
+    """
     import shutil
     import subprocess
 
@@ -319,6 +377,11 @@ def test_zhaopin_chat_input_selector_ignores_extension_panel(root):
 
 
 def test_zhaopin_chat_button_requires_pointer_sequence(root):
+    """验证 zhaopin chat button requires pointer sequence 的预期行为。
+
+    Args:
+        root: 仓库根目录或测试指定的根路径。
+    """
     import shutil
     import subprocess
 
@@ -363,6 +426,11 @@ def test_zhaopin_chat_button_requires_pointer_sequence(root):
 
 
 def test_zhaopin_send_confirmation_requires_own_bubble(root):
+    """验证 zhaopin send confirmation requires own bubble 的预期行为。
+
+    Args:
+        root: 仓库根目录或测试指定的根路径。
+    """
     import shutil
     import subprocess
 
@@ -395,6 +463,11 @@ def test_zhaopin_send_confirmation_requires_own_bubble(root):
 
 
 def test_auto_plan_pagination_action(root):
+    """验证 auto plan pagination action 的预期行为。
+
+    Args:
+        root: 仓库根目录或测试指定的根路径。
+    """
     import shutil
     import subprocess
 
@@ -428,6 +501,11 @@ def test_auto_plan_pagination_action(root):
 
 
 def test_auto_send_timing_guard(root):
+    """验证 auto send timing guard 的预期行为。
+
+    Args:
+        root: 仓库根目录或测试指定的根路径。
+    """
     import shutil
     import subprocess
 
@@ -482,6 +560,11 @@ def test_auto_send_timing_guard(root):
 
 
 def test_auto_navigation_delay_is_configured_random_interval(root):
+    """验证 auto navigation delay is configured random interval 的预期行为。
+
+    Args:
+        root: 仓库根目录或测试指定的根路径。
+    """
     import shutil
     import subprocess
 
@@ -508,6 +591,11 @@ def test_auto_navigation_delay_is_configured_random_interval(root):
 
 
 def test_platform_guard_stops_without_bypass(root):
+    """验证 platform guard stops without bypass 的预期行为。
+
+    Args:
+        root: 仓库根目录或测试指定的根路径。
+    """
     import shutil
     import subprocess
 
@@ -547,6 +635,11 @@ def test_platform_guard_stops_without_bypass(root):
 
 
 def test_plan_company_title_duplicate_does_not_consume_limit(root):
+    """验证 plan company title duplicate does not consume limit 的预期行为。
+
+    Args:
+        root: 仓库根目录或测试指定的根路径。
+    """
     import shutil
     import subprocess
 
@@ -581,6 +674,12 @@ def test_plan_company_title_duplicate_does_not_consume_limit(root):
 
 
 def test_zhaopin_plan_url_uses_zhaopin_search_template(tmp_cfg, capsys):
+    """验证 zhaopin plan url uses zhaopin search template 的预期行为。
+
+    Args:
+        tmp_cfg: 临时项目加载出的应用配置。
+        capsys: pytest 提供的标准输出与标准错误捕获夹具。
+    """
     code = main([
         "--config", str(tmp_cfg.path), "plan-url", "--platform", "zhaopin",
         "--run", "zp-url", "--port", "9876",

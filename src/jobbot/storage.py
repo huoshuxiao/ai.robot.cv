@@ -1,3 +1,5 @@
+"""提供 SQLite 台账初始化、迁移、去重、状态和轮次记录。"""
+
 from __future__ import annotations
 
 import re
@@ -49,16 +51,41 @@ NEW_COLUMNS: dict[str, str] = {"area": "TEXT NOT NULL DEFAULT ''"}
 
 
 def now_local() -> datetime:
+    """返回当前本地时区时间。
+
+    Returns:
+        本地时区当前时间。"""
     return datetime.now().astimezone()
 def iso(dt: datetime) -> str:
+    """将 datetime 格式化为秒精度 ISO8601 字符串。
+
+    Args:
+        dt: 待格式化的日期时间。
+
+    Returns:
+        秒精度 ISO8601 字符串。"""
     return dt.isoformat(timespec="seconds")
 
 
 def _norm(value: Any) -> str:
+    """去除空白并忽略大小写，用于公司和职位去重比较。
+
+    Args:
+        value: 待校验或转换的原始值。
+
+    Returns:
+        统一空白和大小写后的文本。"""
     return re.sub(r"\s+", "", str(value or "")).casefold()
 
 
 def _parse_time(value: Any) -> datetime | None:
+    """解析 ISO8601 时间，无时区时补本地时区，非法值返回 None。
+
+    Args:
+        value: 待校验或转换的原始值。
+
+    Returns:
+        带时区时间；空值或非法格式返回 None。"""
     if not value:
         return None
     try:
@@ -71,7 +98,12 @@ def _parse_time(value: Any) -> datetime | None:
 
 
 class Storage:
+    """管理 SQLite 申请台账、运行记录和去重窗口。"""
     def __init__(self, db_path: str | Path):
+        """打开或创建数据库并执行建表与增量迁移。
+
+        Args:
+            db_path: SQLite 数据库文件路径。"""
         self.path = Path(db_path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with closing(self._connect()) as conn:
@@ -84,7 +116,9 @@ class Storage:
         """老库补新列：`CREATE TABLE IF NOT EXISTS` 对已存在的表不生效，新列不补就永远是"没有这一格"。
 
         这里的失败要抛出来，不要吞：日报读不到 `area` 与"这一场没写地区"在磁盘上会长得一模一样。
-        """
+
+        Args:
+            conn: 已打开的 SQLite 连接。"""
         have = {row["name"] for row in conn.execute("PRAGMA table_info(applications)")}
         for column in NEW_COLUMNS:
             if column not in have:
@@ -94,6 +128,10 @@ class Storage:
         conn.commit()
 
     def _connect(self) -> sqlite3.Connection:
+        """创建启用 WAL 和行字典访问的 SQLite 连接。
+
+        Returns:
+            配置好行工厂和 WAL 的 SQLite 连接。"""
         conn = sqlite3.connect(str(self.path), timeout=30)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode=WAL")
@@ -101,6 +139,14 @@ class Storage:
         return conn
 
     def get(self, platform: str, job_id: str) -> sqlite3.Row | None:
+        """按平台和职位 ID 查询申请台账行。
+
+        Args:
+            platform: 平台配置对象或平台标识。
+            job_id: 职位唯一标识。
+
+        Returns:
+            申请台账行；不存在时返回 None。"""
         with closing(self._connect()) as conn:
             return conn.execute(
                 "SELECT * FROM applications WHERE platform=? AND job_id=?", (platform, job_id)
@@ -115,6 +161,18 @@ class Storage:
         window_days: int = 7,
         planned_ttl_days: int = 3,
     ) -> tuple[bool, str]:
+        """按职位 ID 或同公司同职位判断去重窗口内是否已经投递。
+
+        Args:
+            platform: 平台配置对象或平台标识。
+            job_id: 职位唯一标识。
+            company: 职位所属公司。
+            title: 职位标题。
+            window_days: 同公司同职位去重窗口天数。
+            planned_ttl_days: 保留兼容性的计划状态窗口参数，当前逻辑不生效。
+
+        Returns:
+            (是否重复, 中文原因) 元组。"""
         now = now_local()
         cutoff = now - timedelta(days=max(1, window_days))
         row = self.get(platform, job_id)
@@ -167,7 +225,13 @@ class Storage:
         为什么要单独收一枚：`job_from_payload` 在扩展没带 `area` 时把 location 兜成「大连」——
         那是**评分**的兜底，拿去当台账事实就会把北京/上海的岗记成大连。
         补账那条路因此显式传 payload 里的原值（没传＝空＝日报念「未记地区」）。
-        """
+
+        Args:
+            job: 待搜索、补充或发送的职位。
+            score: 职位评分。
+            greeting: 准备发送的招呼语正文。
+            run_id: 投递轮次唯一标识。
+            area: 职位地区原值；为 None 时使用职位 location。"""
         ts = iso(now_local())
         地区 = (job.location if area is None else area).strip()
         with closing(self._connect()) as conn:
@@ -210,6 +274,10 @@ class Storage:
             conn.commit()
 
     def areas_missing(self) -> int:
+        """统计台账中地区为空的行数。
+
+        Returns:
+            地区为空的申请行数。"""
         with closing(self._connect()) as conn:
             return int(conn.execute(
                 "SELECT COUNT(*) FROM applications WHERE COALESCE(area,'')=''"
@@ -222,7 +290,12 @@ class Storage:
         这一条只负责把"加列之前那批历史行"补齐，否则日报会把它们整批念成「未记地区」。
         键只按 `job_id`（流水里没有平台这一格）——BOSS 的 id 本身就带平台特征，
         真接第二个平台时要把键换成 `(platform, job_id)`，这里不假装已经做到。
-        """
+
+        Args:
+            mapping: job_id 到地区文本的回填映射。
+
+        Returns:
+            (实际写入行数, 映射未覆盖的空行数) 元组。"""
         written = 0
         missing = 0
         with closing(self._connect()) as conn:
@@ -243,7 +316,10 @@ class Storage:
         return written, missing
 
     def missing_area_rows(self) -> list[tuple[str, str, str]]:
-        """还空着地区的那几行 `(job_id, 公司, 职位)`——点名出来，不许折成"填不上＝没问题"。"""
+        """还空着地区的那几行 `(job_id, 公司, 职位)`——点名出来，不许折成"填不上＝没问题"。
+
+        Returns:
+            (job_id, 公司, 职位) 元组列表。"""
         with closing(self._connect()) as conn:
             return [(str(r["job_id"]), str(r["company"]), str(r["title"])) for r in conn.execute(
                 "SELECT job_id, company, title FROM applications "
@@ -251,6 +327,12 @@ class Storage:
             ).fetchall()]
 
     def mark_sent(self, platform: str, job_id: str, evidence: str = "") -> None:
+        """将申请标记为已发送并保存截断后的证据。
+
+        Args:
+            platform: 平台配置对象或平台标识。
+            job_id: 职位唯一标识。
+            evidence: 发送成功证据或备注。"""
         ts = iso(now_local())
         with closing(self._connect()) as conn:
             conn.execute(
@@ -264,6 +346,13 @@ class Storage:
             conn.commit()
 
     def mark_status(self, platform: str, job_id: str, status: str, error: str = "") -> None:
+        """更新申请状态、错误信息和时间戳。
+
+        Args:
+            platform: 平台配置对象或平台标识。
+            job_id: 职位唯一标识。
+            status: 要写入的申请状态。
+            error: 失败原因或状态备注。"""
         ts = iso(now_local())
         with closing(self._connect()) as conn:
             conn.execute(
@@ -276,6 +365,14 @@ class Storage:
             conn.commit()
 
     def count_sent_today(self, platform: str, day: date | None = None) -> int:
+        """统计指定平台在给定自然日的已发送行数。
+
+        Args:
+            platform: 平台配置对象或平台标识。
+            day: 报告或统计对应的自然日。
+
+        Returns:
+            当天已发送申请数量。"""
         day = day or now_local().date()
         with closing(self._connect()) as conn:
             row = conn.execute(
@@ -288,6 +385,13 @@ class Storage:
         return int(row["n"])
 
     def status_counts(self, platform: str | None = None) -> dict[str, int]:
+        """按状态分组统计全部或指定平台的申请数。
+
+        Args:
+            platform: 平台配置对象或平台标识。
+
+        Returns:
+            状态到数量的字典。"""
         sql = "SELECT status, COUNT(*) AS n FROM applications"
         params: tuple[Any, ...] = ()
         if platform:
@@ -299,6 +403,14 @@ class Storage:
         return {row["status"]: int(row["n"]) for row in rows}
 
     def recent(self, limit: int = 50, platform: str | None = None) -> list[sqlite3.Row]:
+        """按更新时间倒序返回最近申请记录。
+
+        Args:
+            limit: 本轮允许选择的最大职位数。
+            platform: 平台配置对象或平台标识。
+
+        Returns:
+            按更新时间倒序的 SQLite 行列表。"""
         sql = "SELECT * FROM applications"
         params: list[Any] = []
         if platform:
@@ -310,6 +422,14 @@ class Storage:
             return conn.execute(sql, params).fetchall()
 
     def list_for_date(self, day: date, platform: str | None = None) -> list[sqlite3.Row]:
+        """返回指定日期和平台的申请记录，按分数与更新时间排序。
+
+        Args:
+            day: 报告或统计对应的自然日。
+            platform: 平台配置对象或平台标识。
+
+        Returns:
+            按分数和更新时间排序的 SQLite 行列表。"""
         sql = """
             SELECT * FROM applications
              WHERE substr(COALESCE(sent_at, created_at), 1, 10)=?
@@ -323,6 +443,12 @@ class Storage:
             return conn.execute(sql, params).fetchall()
 
     def add_run(self, run_id: str, platform: str, planned: int) -> None:
+        """插入或替换一条初始运行记录。
+
+        Args:
+            run_id: 投递轮次唯一标识。
+            platform: 平台配置对象或平台标识。
+            planned: 本轮计划职位数量。"""
         with closing(self._connect()) as conn:
             conn.execute(
                 "INSERT OR REPLACE INTO runs (run_id, platform, created_at, planned, status) "
@@ -332,6 +458,14 @@ class Storage:
             conn.commit()
 
     def finish_run(self, run_id: str, sent: int, failed: int, status: str, note: str = "") -> None:
+        """更新运行记录的结束时间、发送数和最终状态。
+
+        Args:
+            run_id: 投递轮次唯一标识。
+            sent: 本轮已发送数量。
+            failed: 本轮失败数量。
+            status: 要写入的申请状态。
+            note: 运行结束备注。"""
         with closing(self._connect()) as conn:
             conn.execute(
                 """
@@ -343,5 +477,12 @@ class Storage:
             conn.commit()
 
     def get_run(self, run_id: str) -> sqlite3.Row | None:
+        """按 run_id 查询运行记录。
+
+        Args:
+            run_id: 投递轮次唯一标识。
+
+        Returns:
+            运行记录行；不存在时返回 None。"""
         with closing(self._connect()) as conn:
             return conn.execute("SELECT * FROM runs WHERE run_id=?", (run_id,)).fetchone()

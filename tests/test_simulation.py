@@ -1,3 +1,5 @@
+"""验证模拟投递的去重、配额、报告与不写真实台账的行为。"""
+
 from __future__ import annotations
 
 import json
@@ -9,6 +11,13 @@ from jobbot.storage import Storage, now_local
 
 
 def strong_job(job_id: str, company: str, title: str = "Java后端开发工程师") -> Job:
+    """提供 strong_job 辅助逻辑。
+
+    Args:
+        job_id: 职位唯一标识。
+        company: 公司名称。
+        title: 职位标题。
+    """
     return Job(
         platform="boss",
         job_id=job_id,
@@ -23,6 +32,12 @@ def strong_job(job_id: str, company: str, title: str = "Java后端开发工程�
 
 
 def test_simulation_blocks_same_company_title_and_does_not_write(tmp_cfg, tmp_profile):
+    """验证 simulation blocks same company title and does not write 的预期行为。
+
+    Args:
+        tmp_cfg: 临时项目加载出的应用配置。
+        tmp_profile: 临时项目加载出的候选人简历。
+    """
     storage = Storage(tmp_cfg.storage.db)
     sent = strong_job("sent-1", "示例科技", "Java后端开发工程师")
     storage.record_planned(sent, 90, "hi", "run-1")
@@ -43,6 +58,12 @@ def test_simulation_blocks_same_company_title_and_does_not_write(tmp_cfg, tmp_pr
 
 
 def test_simulation_window_is_configurable(tmp_cfg, tmp_profile):
+    """验证 simulation window is configurable 的预期行为。
+
+    Args:
+        tmp_cfg: 临时项目加载出的应用配置。
+        tmp_profile: 临时项目加载出的候选人简历。
+    """
     storage = Storage(tmp_cfg.storage.db)
     sent = strong_job("sent-1", "示例科技", "Java后端开发工程师")
     storage.record_planned(sent, 90, "hi", "run-1")
@@ -62,6 +83,13 @@ def test_simulation_window_is_configurable(tmp_cfg, tmp_profile):
 
 
 def test_write_simulation_creates_report(tmp_cfg, tmp_profile, tmp_path):
+    """验证 write simulation creates report 的预期行为。
+
+    Args:
+        tmp_cfg: 临时项目加载出的应用配置。
+        tmp_profile: 临时项目加载出的候选人简历。
+        tmp_path: pytest 提供的临时目录路径。
+    """
     storage = Storage(tmp_cfg.storage.db)
     result = simulate_jobs(tmp_cfg, tmp_profile, storage, [strong_job("new-1", "新公司")])
     path = write_simulation(tmp_cfg, result)
@@ -71,6 +99,12 @@ def test_write_simulation_creates_report(tmp_cfg, tmp_profile, tmp_path):
 
 
 def test_simulation_reports_weakness_risks(tmp_cfg, tmp_profile):
+    """验证 simulation reports weakness risks 的预期行为。
+
+    Args:
+        tmp_cfg: 临时项目加载出的应用配置。
+        tmp_profile: 临时项目加载出的候选人简历。
+    """
     storage = Storage(tmp_cfg.storage.db)
     fixture = tmp_cfg.root / "examples" / "weakness_jobs.json"
     data = json.loads(fixture.read_text(encoding="utf-8"))

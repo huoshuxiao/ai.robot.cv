@@ -1,3 +1,5 @@
+"""将浏览器扩展产生的发送结果导入本地 SQLite 台账。"""
+
 from __future__ import annotations
 
 import json
@@ -11,6 +13,13 @@ from .storage import Storage, iso, now_local
 
 
 def local_timestamp(value: Any) -> str:
+    """将扩展时间转换为本地时区 ISO8601，非法或空值使用当前时间。
+
+    Args:
+        value: 待校验或转换的原始值。
+
+    Returns:
+        本地时区 ISO8601 时间字符串。"""
     if not value:
         return iso(now_local())
     try:
@@ -23,6 +32,14 @@ def local_timestamp(value: Any) -> str:
 
 
 def _job_from_record(record: dict[str, Any], platform: str) -> Job:
+    """从扩展发送记录中提取职位字段。
+
+    Args:
+        record: 扩展产生的一条发送记录。
+        platform: 平台配置对象或平台标识。
+
+    Returns:
+        由发送记录构造的 Job。"""
     raw = record.get("job") if isinstance(record.get("job"), dict) else {}
     return Job(
         platform=platform,
@@ -39,6 +56,15 @@ def _job_from_record(record: dict[str, Any], platform: str) -> Job:
 def import_extension_results(
     storage: Storage, payload: dict[str, Any], platform: str = "boss"
 ) -> dict[str, int]:
+    """逐条导入扩展发送记录，并按最终状态累计数量。
+
+    Args:
+        storage: SQLite 台账对象。
+        payload: HTTP JSON 请求载荷。
+        platform: 平台配置对象或平台标识。
+
+    Returns:
+        sent、unknown、failed、skipped 四类导入数量。"""
     records = payload.get("records")
     if not isinstance(records, list):
         records = [payload]
@@ -86,6 +112,18 @@ def import_extension_results(
 def import_extension_file(
     storage: Storage, path: str | Path, platform: str = "boss"
 ) -> dict[str, int]:
+    """读取扩展结果 JSON 文件并导入台账。
+
+    Args:
+        storage: SQLite 台账对象。
+        path: 文件或目录路径。
+        platform: 平台配置对象或平台标识。
+
+    Returns:
+        与 import_extension_results 相同的分类计数。
+
+    Raises:
+        ValueError: 结果文件顶层不是 JSON 对象。"""
     payload = json.loads(Path(path).expanduser().read_text(encoding="utf-8"))
     if not isinstance(payload, dict):
         raise ValueError("结果文件必须是 JSON 对象")

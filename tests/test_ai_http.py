@@ -1,3 +1,5 @@
+"""通过本地 HTTP 服务验证在线 AI 提供方的真实请求与响应链路。"""
+
 from __future__ import annotations
 
 import json
@@ -15,6 +17,11 @@ class _Handler(BaseHTTPRequestHandler):
     requests: list[dict] = []
 
     def do_POST(self):
+        """实现测试替身的 do_POST 方法。
+
+        Args:
+            self: 当前测试类实例。
+        """
         length = int(self.headers.get("Content-Length", 0))
         body = json.loads(self.rfile.read(length))
         _Handler.requests.append(
@@ -33,10 +40,22 @@ class _Handler(BaseHTTPRequestHandler):
         self.wfile.write(payload)
 
     def log_message(self, *args):
+        """实现测试替身的 log_message 方法。
+
+        Args:
+            self: 当前测试类实例。
+            *args: 可变位置参数。
+        """
         return None
 
 
 def test_online_provider_real_http_round_trip(profile, monkeypatch):
+    """验证 online provider real http round trip 的预期行为。
+
+    Args:
+        profile: 用于匹配与提示词生成的候选人简历。
+        monkeypatch: pytest 提供的环境、属性和模块替换夹具。
+    """
     _Handler.requests = []
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
     thread = threading.Thread(target=httpd.serve_forever, daemon=True)

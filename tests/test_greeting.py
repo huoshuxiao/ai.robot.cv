@@ -1,3 +1,5 @@
+"""验证招呼语生成、事实约束、长度控制、拒绝原因与回退重试。"""
+
 from __future__ import annotations
 
 from types import SimpleNamespace
@@ -13,6 +15,10 @@ def 系统提示词(min_chars: int = 30, max_chars: int = 120) -> str:
 
     测试里统一走这枚函数，是为了让"配置改了提示词跟着改"这件事在测试上**可见**：
     凡要断言字数口径，就把配置值传进来（旧写法读的是一个写死 120 的类常量，配置一改它就假绿）。
+
+    Args:
+        min_chars: 招呼语最小字数。
+        max_chars: 招呼语最大字数。
     """
     from jobbot.ai import AIClient
 
@@ -20,10 +26,16 @@ def 系统提示词(min_chars: int = 30, max_chars: int = 120) -> str:
 
 
 def make_job(title="Java后端开发工程师") -> Job:
+    """提供 make_job 辅助逻辑。
+
+    Args:
+        title: 职位标题。
+    """
     return Job(platform="boss", job_id="j1", title=title, company="示例科技", salary="15-25K")
 
 
 def make_match() -> MatchResult:
+    """提供 make_match 辅助逻辑。"""
     return MatchResult(score=85, matched_skills=["Java", "PostgreSQL"])
 
 
@@ -32,13 +44,31 @@ class FakeAI:
     config = SimpleNamespace(use_for_scoring=False)
 
     def __init__(self, text):
+        """初始化测试替身或辅助对象。
+
+        Args:
+            self: 当前测试类实例。
+            text: 待解析或待校验的文本。
+        """
         self.text = text
 
     def write_greeting(self, job, match):
+        """实现测试替身的 write_greeting 方法。
+
+        Args:
+            self: 当前测试类实例。
+            job: 被测职位数据。
+            match: 规则匹配得到的职位结果。
+        """
         return self.text
 
 
 def test_template_contains_facts_and_fits_limit(profile):
+    """验证 template contains facts and fits limit 的预期行为。
+
+    Args:
+        profile: 用于匹配与提示词生成的候选人简历。
+    """
     text = template_greeting(profile, make_job(), ["Java", "PostgreSQL"], max_chars=120)
     assert profile.name in text
     assert str(profile.years_experience) in text
@@ -47,11 +77,21 @@ def test_template_contains_facts_and_fits_limit(profile):
 
 
 def test_template_truncates_long_title(profile):
+    """验证 template truncates long title 的预期行为。
+
+    Args:
+        profile: 用于匹配与提示词生成的候选人简历。
+    """
     text = template_greeting(profile, make_job("超长标题" * 30), [], max_chars=60)
     assert len(text) <= 60
 
 
 def test_validate_rejects_placeholder(profile):
+    """验证 validate rejects placeholder 的预期行为。
+
+    Args:
+        profile: 用于匹配与提示词生成的候选人简历。
+    """
     ok, _, reason = validate_greeting(
         "您好，我是孙文昆，21年Java经验，看到{company}岗位很感兴趣", profile, make_job()
     )
@@ -60,18 +100,33 @@ def test_validate_rejects_placeholder(profile):
 
 
 def test_validate_rejects_missing_name(profile):
+    """验证 validate rejects missing name 的预期行为。
+
+    Args:
+        profile: 用于匹配与提示词生成的候选人简历。
+    """
     ok, _, reason = validate_greeting("您好，21年Java后端经验，方便聊聊吗？", profile, make_job())
     assert not ok
     assert "姓名" in reason
 
 
 def test_validate_rejects_missing_skill(profile):
+    """验证 validate rejects missing skill 的预期行为。
+
+    Args:
+        profile: 用于匹配与提示词生成的候选人简历。
+    """
     ok, _, reason = validate_greeting("您好，我是孙文昆，21年开发经验，方便聊聊吗？", profile, make_job())
     assert not ok
     assert "技能" in reason
 
 
 def test_validate_truncates_long_text(profile):
+    """验证 validate truncates long text 的预期行为。
+
+    Args:
+        profile: 用于匹配与提示词生成的候选人简历。
+    """
     text = "您好，我是孙文昆，21年Java后端经验，" + "非常匹配。" * 40
     ok, cleaned, _ = validate_greeting(text, profile, make_job(), max_chars=60)
     assert ok
@@ -81,11 +136,17 @@ def test_validate_truncates_long_text(profile):
 
 def test_truncate_still_cuts_at_sentence_boundary():
     # 断句截断本身的行为（不再顺带断言“截完就能发”）：22/102 字属于残稿，见下一条
+    """验证 truncate still cuts at sentence boundary 的预期行为。"""
     text = "您好，我是孙文昆，21年Java后端经验。" + "补充说明" * 20 + "。"
     assert truncate_text(text, 60) == "您好，我是孙文昆，21年Java后端经验。"
 
 
 def test_truncation_that_wastes_the_window_is_a_residual(profile):
+    """验证 truncation that wastes the window is a residual 的预期行为。
+
+    Args:
+        profile: 用于匹配与提示词生成的候选人简历。
+    """
     text = "您好，我是孙文昆，21年Java后端经验。" + "补充说明" * 20 + "。"
     ok, cleaned, reason = validate_greeting(text, profile, make_job(), max_chars=60)
     assert not ok
@@ -94,6 +155,11 @@ def test_truncation_that_wastes_the_window_is_a_residual(profile):
 
 
 def test_truncation_survives_when_half_the_window_is_kept(profile):
+    """验证 truncation survives when half the window is kept 的预期行为。
+
+    Args:
+        profile: 用于匹配与提示词生成的候选人简历。
+    """
     head = "您好，我是孙文昆，有21年Java后端与数据库迁移经验，擅长Spring Boot。"
     text = head + "另外还负责微服务治理。" + "补充说明" * 10
     ok, cleaned, reason = validate_greeting(text, profile, make_job(), max_chars=len(head) + 6)
@@ -102,13 +168,22 @@ def test_truncation_survives_when_half_the_window_is_kept(profile):
 
 
 def test_build_greeting_uses_valid_ai_text(profile):
+    """验证 build greeting uses valid ai text 的预期行为。
+
+    Args:
+        profile: 用于匹配与提示词生成的候选人简历。
+    """
     ai = FakeAI("您好，我是孙文昆，21年Java后端经验，熟悉PostgreSQL，方便聊聊吗？")
     greeting = build_greeting(ai, profile, make_job(), make_match())
     assert greeting.source == "ai"
 
 
 def test_offtopic_migration_claim_falls_back_to_template(profile):
-    """岗位没提迁移/信创，招呼却写「Oracle→PostgreSQL 迁移」⇒ 回退模板（用户 11-12 反馈的漏放）。"""
+    """岗位没提迁移/信创，招呼却写「Oracle→PostgreSQL 迁移」⇒ 回退模板（用户 11-12 反馈的漏放）。
+
+    Args:
+        profile: 用于匹配与提示词生成的候选人简历。
+    """
     job = Job(platform="boss", job_id="mig-x", title="Java开发工程师", company="示例",
               salary="20-30K", location="大连", tags=["Java", "MySQL"],
               description="负责Java后端，熟悉MySQL、Redis数据库，Spring Boot 微服务。")
@@ -120,7 +195,11 @@ def test_offtopic_migration_claim_falls_back_to_template(profile):
 
 
 def test_migration_claim_allowed_for_xinchuang_job(profile):
-    """信创/国产化岗位适用「Oracle→PostgreSQL 迁移」招呼语（用户 11-12 点名），跑题守卫不许误判回退。"""
+    """信创/国产化岗位适用「Oracle→PostgreSQL 迁移」招呼语（用户 11-12 点名），跑题守卫不许误判回退。
+
+    Args:
+        profile: 用于匹配与提示词生成的候选人简历。
+    """
     job = Job(platform="boss", job_id="xc-1", title="Java开发工程师（信创方向）", company="示例",
               salary="20-30K", location="大连", tags=["Java", "信创"],
               description="负责信创环境下的Java后端与数据库国产化替换，Spring Boot。")
@@ -131,7 +210,11 @@ def test_migration_claim_allowed_for_xinchuang_job(profile):
 
 
 def test_ai_tools_jd_forces_ai_project_into_greeting(profile):
-    """JD 提到 AI 工具、招呼没体现 AI 项目 ⇒ 回退到带 Cursor/Qoder 项目的模板（用户 11-12 反馈）。"""
+    """JD 提到 AI 工具、招呼没体现 AI 项目 ⇒ 回退到带 Cursor/Qoder 项目的模板（用户 11-12 反馈）。
+
+    Args:
+        profile: 用于匹配与提示词生成的候选人简历。
+    """
     job = Job(platform="boss", job_id="ai-1", title="Java后端工程师", company="示例",
               salary="20-30K", location="大连", tags=["Java"],
               description="负责后端开发，使用 AI 工具提升效率，Java、Spring Boot。")
@@ -143,7 +226,11 @@ def test_ai_tools_jd_forces_ai_project_into_greeting(profile):
 
 
 def test_agent_jd_forces_ai_project(profile):
-    """11-13：JD 提「Agent」也要带出 AI 项目（用户反馈 Agent 岗没带 AI 经验）。"""
+    """11-13：JD 提「Agent」也要带出 AI 项目（用户反馈 Agent 岗没带 AI 经验）。
+
+    Args:
+        profile: 用于匹配与提示词生成的候选人简历。
+    """
     job = Job(platform="boss", job_id="ag-1", title="Java后端工程师", company="示例",
               salary="20-30K", location="大连", tags=["Java"],
               description="负责后端开发，需要 Agent 开发经验，Java、Spring Boot。")
@@ -156,6 +243,11 @@ def test_agent_jd_forces_ai_project(profile):
 
 
 def test_build_greeting_falls_back_on_invalid_ai(profile):
+    """验证 build greeting falls back on invalid ai 的预期行为。
+
+    Args:
+        profile: 用于匹配与提示词生成的候选人简历。
+    """
     ai = FakeAI("{placeholder}")
     greeting = build_greeting(ai, profile, make_job(), make_match())
     assert greeting.source == "template"
@@ -171,6 +263,12 @@ def test_build_greeting_falls_back_on_invalid_ai(profile):
     ],
 )
 def test_validate_rejects_overclaim_beyond_the_supplement(profile, text):
+    """验证 validate rejects overclaim beyond the supplement 的预期行为。
+
+    Args:
+        profile: 用于匹配与提示词生成的候选人简历。
+        text: 待解析或待校验的文本。
+    """
     ok, _, reason = validate_greeting(text, profile, make_job())
     assert not ok
     assert "劣势" in reason
@@ -184,12 +282,23 @@ def test_validate_rejects_overclaim_beyond_the_supplement(profile, text):
     ],
 )
 def test_validate_allows_honest_negation_of_weakness(profile, text):
+    """验证 validate allows honest negation of weakness 的预期行为。
+
+    Args:
+        profile: 用于匹配与提示词生成的候选人简历。
+        text: 待解析或待校验的文本。
+    """
     ok, cleaned, reason = validate_greeting(text, profile, make_job())
     assert ok, reason
     assert cleaned == text
 
 
 def test_build_greeting_falls_back_when_ai_overclaims(profile):
+    """验证 build greeting falls back when ai overclaims 的预期行为。
+
+    Args:
+        profile: 用于匹配与提示词生成的候选人简历。
+    """
     ai = FakeAI("您好，我是孙文昆，21年Java后端经验，日语可流利沟通。")
     greeting = build_greeting(ai, profile, make_job(), make_match())
     assert greeting.source == "template"
@@ -201,6 +310,11 @@ _SLOT_TEXT = "我是孙文昆，负责后端开发与数据库优化。槽一：
 
 
 def test_build_greeting_falls_back_on_leaked_slot_names(profile):
+    """验证 build greeting falls back on leaked slot names 的预期行为。
+
+    Args:
+        profile: 用于匹配与提示词生成的候选人简历。
+    """
     greeting = build_greeting(FakeAI(_SLOT_TEXT), profile, make_job(), make_match())
     assert greeting.source == "template"
     assert "槽" not in greeting.text
@@ -208,6 +322,12 @@ def test_build_greeting_falls_back_on_leaked_slot_names(profile):
 
 @pytest.mark.parametrize("text", [_SLOT_TEXT, "您好，我是孙文昆，槽3：Java 与 PostgreSQL 经验。"])
 def test_validate_rejects_slot_labels(profile, text):
+    """验证 validate rejects slot labels 的预期行为。
+
+    Args:
+        profile: 用于匹配与提示词生成的候选人简历。
+        text: 待解析或待校验的文本。
+    """
     ok, _, reason = validate_greeting(text, profile, make_job())
     assert not ok
     assert "占位符" in reason
@@ -225,6 +345,12 @@ def test_validate_rejects_slot_labels(profile, text):
     ],
 )
 def test_validate_still_allows_ordinary_numbered_chinese(profile, text):
+    """验证 validate still allows ordinary numbered chinese 的预期行为。
+
+    Args:
+        profile: 用于匹配与提示词生成的候选人简历。
+        text: 待解析或待校验的文本。
+    """
     ok, cleaned, reason = validate_greeting(text, profile, make_job())
     assert ok, reason
     assert cleaned == text
@@ -241,6 +367,11 @@ STUB_RAW = (
 
 
 def test_the_measured_residual_is_now_rejected(profile):
+    """验证 the measured residual is now rejected 的预期行为。
+
+    Args:
+        profile: 用于匹配与提示词生成的候选人简历。
+    """
     assert len(STUB_HEAD) == 43 and len(STUB_RAW) > 120
     ok, cleaned, reason = validate_greeting(STUB_RAW, profile, make_job(), 120, 30)
     assert not ok
@@ -249,6 +380,11 @@ def test_the_measured_residual_is_now_rejected(profile):
 
 
 def test_short_but_complete_greeting_still_passes(profile):
+    """验证 short but complete greeting still passes 的预期行为。
+
+    Args:
+        profile: 用于匹配与提示词生成的候选人简历。
+    """
     text = "您好，我是孙文昆，21年Java后端经验，熟悉Spring Boot，看到岗位很匹配，方便聊聊吗？"
     assert len(text) < 55  # 短但完整，不该被当成残稿
     ok, _, reason = validate_greeting(text, profile, make_job(), 120, 30)
@@ -256,11 +392,21 @@ def test_short_but_complete_greeting_still_passes(profile):
 
 
 def test_absolute_floor_rejects_a_degenerate_stub(profile):
+    """验证 absolute floor rejects a degenerate stub 的预期行为。
+
+    Args:
+        profile: 用于匹配与提示词生成的候选人简历。
+    """
     ok, _, reason = validate_greeting("我是孙文昆，会Java。", profile, make_job(), 120, 30)
     assert not ok and "过短" in reason
 
 
 def test_build_greeting_falls_back_when_ai_returns_a_stub(profile):
+    """验证 build greeting falls back when ai returns a stub 的预期行为。
+
+    Args:
+        profile: 用于匹配与提示词生成的候选人简历。
+    """
     ai = FakeAI(STUB_RAW)
     greeting = build_greeting(ai, profile, make_job(), make_match(), 120, None, 30)
     assert greeting.source == "template"
@@ -273,6 +419,9 @@ def test_overwindow_draft_gets_one_compression_retry(profile):
     旧行为（11-18 实测 5 条）：124 字截到 39 字 ⇒ 判残稿 ⇒ 回退模板，212 秒白烧、发出去的是模板；
     另一半形状（#57）：124 字截到 68 字（45%）**照样过校验发出去**，被砍掉的正是带技能那半句。
     新行为：两次都不发截断稿——第一次带"压到 110 字以内"重问，第二次仍超窗才回退模板。
+
+    Args:
+        profile: 用于匹配与提示词生成的候选人简历。
     """
     from jobbot.bridge import verdict_row
 
@@ -287,11 +436,25 @@ def test_overwindow_draft_gets_one_compression_retry(profile):
         enabled = True
 
         def __init__(self, 二稿):
+            """初始化测试替身或辅助对象。
+
+            Args:
+                self: 当前测试类实例。
+                二稿: 测试输入参数 二稿。
+            """
             self.首稿 = 长稿
             self.二稿 = 二稿
             self.rules = []
 
         def write_greeting(self, j, m, extra_rules=""):
+            """实现测试替身的 write_greeting 方法。
+
+            Args:
+                self: 当前测试类实例。
+                j: 待处理的职位对象。
+                m: 待处理的匹配或模拟对象。
+                extra_rules: 追加到提示词的规则文本。
+            """
             self.rules.append(extra_rules)
             return self.首稿 if len(self.rules) == 1 else self.二稿
 
@@ -315,6 +478,9 @@ def test_overwindow_draft_without_retry_falls_back(profile):
 
     这一格是上一格的负对照：把"重问"这条路堵掉，看结果是不是从"发截断稿"变成"发模板"。
     旧行为在这里会发一条 98 字、`raw_chars=338` 的截断稿——档案事实无声少掉 240 字。
+
+    Args:
+        profile: 用于匹配与提示词生成的候选人简历。
     """
     长稿 = (
         "我是孙文昆，负责 Java 后端与微服务治理，主导过高并发系统与性能优化，转换准确率超过 99.97%，"
@@ -327,6 +493,13 @@ def test_overwindow_draft_without_retry_falls_back(profile):
         enabled = True
 
         def write_greeting(self, j, m):        # 没有 extra_rules ⇒ can_retry=False
+            """实现测试替身的 write_greeting 方法。
+
+            Args:
+                self: 当前测试类实例。
+                j: 待处理的职位对象。
+                m: 待处理的匹配或模拟对象。
+            """
             return 长稿
 
     g = build_greeting(旧版AI(), profile, make_job(), make_match(), 120, min_chars=30)
@@ -337,13 +510,24 @@ def test_overwindow_draft_without_retry_falls_back(profile):
 
 
 def test_prompt_forbids_contradictory_not_done(profile):
-    """甲：提示词必须把「没做过」条件化，禁止「我没做过这块，但在 Java 上有经验」。"""
+    """甲：提示词必须把「没做过」条件化，禁止「我没做过这块，但在 Java 上有经验」。
+
+    Args:
+        profile: 用于匹配与提示词生成的候选人简历。
+    """
     sys_text = 系统提示词()
     assert "确实没有" in sys_text
     assert "绝不许" in sys_text and "我没做过这块，但在" in sys_text
 
 
 def _greet(profile, job, text):
+    """提供 _greet 辅助逻辑。
+
+    Args:
+        profile: 用于匹配与提示词生成的候选人简历。
+        job: 被测职位数据。
+        text: 待解析或待校验的文本。
+    """
     return build_greeting(FakeAI(text), profile, job, make_match(), 120)
 
 
@@ -355,6 +539,9 @@ def test_contradictory_not_done_falls_back(profile):
     第 28 号（戊，11-19 用户点）之后这一档分成两半，两半都要有牙：
     ① 宾语含糊（这块）⇒ 切掉那半句后成稿，**自我否定不再发给招聘方**（这才是要守的不变量）；
     ② 同一句把宾语换成档案具体技能（Java）⇒ 切除不该发生，照常判死回退模板。
+
+    Args:
+        profile: 用于匹配与提示词生成的候选人简历。
     """
     job = Job(platform="boss", job_id="c1", title="资深java开发工程师", company="吉利控股集团")
     text = ("我是孙文昆，看到贵司要做Java开发，我没做过这块，但在Spring Cloud上有经验，"
@@ -373,7 +560,11 @@ def test_contradictory_not_done_falls_back(profile):
 
 
 def test_missing_domain_not_done_passes(profile):
-    """负对照一：JD 域（IoT）档案里没有，说「没做过这块」是对的，不许拦。"""
+    """负对照一：JD 域（IoT）档案里没有，说「没做过这块」是对的，不许拦。
+
+    Args:
+        profile: 用于匹配与提示词生成的候选人简历。
+    """
     job = Job(platform="boss", job_id="c2", title="Java高级框架开发工程师", company="乔安")
     text = ("我是孙文昆，看到贵司要做物联网领域关键技术研究和技术预研，我没有做过这块，"
             "但在Java和Spring Cloud上有丰富经验，主导过Selenium脚本维护平台，减少回归测试约40%工时。")
@@ -385,6 +576,9 @@ def test_nodejs_not_done_is_contradiction_because_profile_lists_it(profile):
     """Node.js 在档案技能表里（familiar）⇒「没做过 Node.js」与档案矛盾。
 
     戊 之后：含糊宾语（这块）切掉成稿；把宾语换成 Node.js 这个具体技能名 ⇒ 照常判死。
+
+    Args:
+        profile: 用于匹配与提示词生成的候选人简历。
     """
     job = Job(platform="boss", job_id="c3", title="后端开发", company="大连优创")
     text = ("我是孙文昆，看到贵司要做Node.js后端开发，我没做过这块，但在Java后端开发上有经验，"
@@ -401,7 +595,11 @@ def test_nodejs_not_done_is_contradiction_because_profile_lists_it(profile):
 
 
 def test_generic_quality_words_are_not_jd_only_terms(profile):
-    """丙的精度对照：JD 里的「稳定性/扩展性」是通用质量词，写进招呼语不算把 JD 业务写成经历。"""
+    """丙的精度对照：JD 里的「稳定性/扩展性」是通用质量词，写进招呼语不算把 JD 业务写成经历。
+
+    Args:
+        profile: 用于匹配与提示词生成的候选人简历。
+    """
     job = Job(platform="boss", job_id="g1", title="后端 JAVA工程师", company="某公司",
               description="负责电商后端服务架构设计，要求系统稳定性与扩展性，熟练Java。")
     text = ("我是孙文昆，看到贵司要做电商后端服务架构设计，我有相关经验。"
@@ -412,7 +610,11 @@ def test_generic_quality_words_are_not_jd_only_terms(profile):
 
 
 def test_generic_ability_words_are_not_jd_only_terms(profile):
-    """「能独立」是能力短语，不是 JD 独有业务；真实业务词仍要拦。"""
+    """「能独立」是能力短语，不是 JD 独有业务；真实业务词仍要拦。
+
+    Args:
+        profile: 用于匹配与提示词生成的候选人简历。
+    """
     job = Job(platform="boss", job_id="ability-1", title="后端开发工程师", company="思傲拓",
               description="要求能独立完成架构、部署、开发、运维全流程，支撑远程控船，熟练 Java/Spring Boot。")
     text = ("我是孙文昆，看到贵司要做无人船智能平台，我参与过 Java 后端开发，"
@@ -431,6 +633,9 @@ def test_microservice_not_done_is_contradiction(profile):
 
     「微服务」必须留在矛盾词表里（不能因为 戊 就把它放掉）：宾语写成具体技能时照常判死，
     只有含糊宾语「这块」才走切除。
+
+    Args:
+        profile: 用于匹配与提示词生成的候选人简历。
     """
     job = Job(platform="boss", job_id="m1", title="数字科技大厂｜Java 后端研发 12-36 万", company="奕绅")
     text = ("我是孙文昆，看到贵司要做微服务架构，我没做过这块，但在Spring Cloud和Spring Boot上有经验，"
@@ -448,6 +653,11 @@ def test_microservice_not_done_is_contradiction(profile):
 # ---- 乙补：数字挂错来源（11-14 平台实发：Cursor 移行被挂上 Selenium 的 40%）----
 
 def test_misattributed_number_falls_back(profile):
+    """验证 misattributed number falls back 的预期行为。
+
+    Args:
+        profile: 用于匹配与提示词生成的候选人简历。
+    """
     job = Job(platform="boss", job_id="x40", title="高级Java开发工程师", company="金千枝软件技术")
     text = ("我是孙文昆，看到贵司要做系统移行，我主导过使用 Cursor AI Agent 完成系统移行，"
             "减少测试工时约 40%。")
@@ -457,7 +667,11 @@ def test_misattributed_number_falls_back(profile):
 
 
 def test_number_with_source_words_passes(profile):
-    """负对照：40% 与来源词「回归测试/工时」同句出现＝真经历，不许拦。"""
+    """负对照：40% 与来源词「回归测试/工时」同句出现＝真经历，不许拦。
+
+    Args:
+        profile: 用于匹配与提示词生成的候选人简历。
+    """
     job = Job(platform="boss", job_id="x41", title="Java后端工程师", company="某公司")
     text = ("我是孙文昆，看到贵司要做Java后端开发，我主导 Selenium 脚本维护平台，"
             "减少回归测试约 40% 工时。")
@@ -469,6 +683,9 @@ def test_japanese_project_not_done_is_contradiction(profile):
     """11-16 平台第 3 条：对「对日软件开发项目」说「没做过这块」——档案里有对日经历（锚点词表）。
 
     戊 之后含糊宾语切掉成稿；把宾语换成「对日项目」这个档案里真有的经历 ⇒ 照常判死。
+
+    Args:
+        profile: 用于匹配与提示词生成的候选人简历。
     """
     job = Job(platform="boss", job_id="jp1", title="Java", company="上海网擎")
     text = ("我是孙文昆，看到贵司要做对日软件开发项目，我没有做过这块，但在Java后端开发上有经验，"
@@ -485,7 +702,11 @@ def test_japanese_project_not_done_is_contradiction(profile):
 
 
 def test_new_domain_not_done_still_passes(profile):
-    """负对照：档案里没有的域（IoT）说没做过不拦。"""
+    """负对照：档案里没有的域（IoT）说没做过不拦。
+
+    Args:
+        profile: 用于匹配与提示词生成的候选人简历。
+    """
     job = Job(platform="boss", job_id="jp2", title="Java高级框架开发工程师", company="乔安")
     text = ("我是孙文昆，看到贵司要做物联网领域关键技术研究和技术预研，我没有做过这块，"
             "但在Java和Spring Cloud上有丰富经验，主导过Selenium脚本维护平台，减少回归测试约40%工时。")
@@ -495,7 +716,11 @@ def test_new_domain_not_done_still_passes(profile):
 
 def test_jd_term_after_another_clause_is_caught(profile):
     """11-16 平台第 2 条：「…主导过 Cursor AI Agent 完成系统移行，涉及 SMPP 协议对接」——JD 独有的
-    「SMPP 协议对接」被挂到移行后面。丙必须扫到夹着英文的那个片段。"""
+    「SMPP 协议对接」被挂到移行后面。丙必须扫到夹着英文的那个片段。
+
+    Args:
+        profile: 用于匹配与提示词生成的候选人简历。
+    """
     job = Job(platform="boss", job_id="smpp", title="Java 后端开发（短信网关 / SMPP 方向）",
               company="上海海万信息科技", description="负责短信网关 / SMPP协议对接，Java 后端开发。")
     text = ("我是孙文昆，看到贵司要做SMPP协议相关功能开发，我没有做过这块，但在Java + Go的微服务开发上有经验，"
@@ -511,10 +736,24 @@ class RetryAI:
     enabled = True
 
     def __init__(self, texts):
+        """初始化测试替身或辅助对象。
+
+        Args:
+            self: 当前测试类实例。
+            texts: 待解析或待校验的文本集合。
+        """
         self.texts = list(texts)
         self.calls = []
 
     def write_greeting(self, job, match, extra_rules=""):
+        """实现测试替身的 write_greeting 方法。
+
+        Args:
+            self: 当前测试类实例。
+            job: 被测职位数据。
+            match: 规则匹配得到的职位结果。
+            extra_rules: 追加到提示词的规则文本。
+        """
         self.calls.append(extra_rules)
         return self.texts.pop(0)
 
@@ -524,6 +763,11 @@ _GOOD = "我是孙文昆，看到贵司要做Java后端开发，我有丰富经�
 
 
 def test_rejected_greeting_is_retried_once_with_reason(profile):
+    """验证 rejected greeting is retried once with reason 的预期行为。
+
+    Args:
+        profile: 用于匹配与提示词生成的候选人简历。
+    """
     ai = RetryAI([_BAD, _GOOD])
     g = build_greeting(ai, profile, make_job(), make_match(), 120)
     assert g.source == "ai"
@@ -532,6 +776,11 @@ def test_rejected_greeting_is_retried_once_with_reason(profile):
 
 
 def test_retry_still_bad_falls_back_to_template(profile):
+    """验证 retry still bad falls back to template 的预期行为。
+
+    Args:
+        profile: 用于匹配与提示词生成的候选人简历。
+    """
     ai = RetryAI([_BAD, _BAD])
     g = build_greeting(ai, profile, make_job(), make_match(), 120)
     assert g.source == "template"
@@ -539,6 +788,11 @@ def test_retry_still_bad_falls_back_to_template(profile):
 
 
 def test_good_first_try_is_not_retried(profile):
+    """验证 good first try is not retried 的预期行为。
+
+    Args:
+        profile: 用于匹配与提示词生成的候选人简历。
+    """
     ai = RetryAI([_GOOD])
     g = build_greeting(ai, profile, make_job(), make_match(), 120)
     assert g.source == "ai" and len(ai.calls) == 1
@@ -551,6 +805,9 @@ def test_rescued_retry_records_the_first_rejection(profile):
     ⇒ 从流水算的"回退率 38.2%"只是模板最终率，守卫真实拒绝率是 73.5%。
     两格断言各挡一种谎：① 救回却不记（这一格的红）；② 记错地方——把原因塞进 `reject_reason`
     会让 `audit_run` H3 与 `preflight` P9 把"成功的岗"数成"回退的岗"。
+
+    Args:
+        profile: 用于匹配与提示词生成的候选人简历。
     """
     ai = RetryAI([_BAD, _GOOD])
     g = build_greeting(ai, profile, make_job(), make_match(), 120)
@@ -561,7 +818,11 @@ def test_rescued_retry_records_the_first_rejection(profile):
 
 
 def test_first_try_success_leaves_retry_fields_empty(profile):
-    """负对照：一次过的岗位这两格必须是空的——不是"只要走了招呼语腿就恒写"。"""
+    """负对照：一次过的岗位这两格必须是空的——不是"只要走了招呼语腿就恒写"。
+
+    Args:
+        profile: 用于匹配与提示词生成的候选人简历。
+    """
     ai = RetryAI([_GOOD])
     g = build_greeting(ai, profile, make_job(), make_match(), 120)
     assert g.source == "ai" and len(ai.calls) == 1
@@ -575,21 +836,44 @@ class RecordAI:
     enabled = True
 
     def __init__(self, texts):
+        """初始化测试替身或辅助对象。
+
+        Args:
+            self: 当前测试类实例。
+            texts: 待解析或待校验的文本集合。
+        """
         self.texts = list(texts)
         self.rules = []
 
     def write_greeting(self, job, match, extra_rules=""):
+        """实现测试替身的 write_greeting 方法。
+
+        Args:
+            self: 当前测试类实例。
+            job: 被测职位数据。
+            match: 规则匹配得到的职位结果。
+            extra_rules: 追加到提示词的规则文本。
+        """
         self.rules.append(extra_rules)
         return self.texts.pop(0)
 
 
 def _job_with(desc: str) -> Job:
+    """提供 _job_with 辅助逻辑。
+
+    Args:
+        desc: 待校验的描述文本。
+    """
     return Job(platform="boss", job_id="pre-1", title="Java 后端开发工程师", company="示例科技",
                salary="25-35K", description=desc)
 
 
 def test_pre_rules_injected_when_job_demands_a_profiled_skill(profile):
-    """JD 要的正是档案里有的技能 ⇒ 首探就得带上"不许写没做过"（本场 3 条最终回退是这一类）。"""
+    """JD 要的正是档案里有的技能 ⇒ 首探就得带上"不许写没做过"（本场 3 条最终回退是这一类）。
+
+    Args:
+        profile: 用于匹配与提示词生成的候选人简历。
+    """
     ai = RecordAI([_GOOD])
     g = build_greeting(ai, profile, _job_with("负责电商交易系统，要做 Java 微服务架构设计。"),
                        make_match(), 120)
@@ -599,7 +883,11 @@ def test_pre_rules_injected_when_job_demands_a_profiled_skill(profile):
 
 
 def test_pre_rules_not_injected_when_domain_absent(profile):
-    """负对照：档案里确实没有的领域（Web3）不许被一刀切注入——那种岗位**应该**能说没做过。"""
+    """负对照：档案里确实没有的领域（Web3）不许被一刀切注入——那种岗位**应该**能说没做过。
+
+    Args:
+        profile: 用于匹配与提示词生成的候选人简历。
+    """
     ai = RecordAI([_GOOD])
     build_greeting(ai, profile, _job_with("负责区块链方向后端，需要 Web3 钱包服务经验。"),
                    make_match(), 120)
@@ -607,7 +895,11 @@ def test_pre_rules_not_injected_when_domain_absent(profile):
 
 
 def test_offtopic_draft_still_gets_its_retry(profile):
-    """白名单的另一半：跑题档（历史 8 块重问救回 4 块）**照旧重问**，别把省时间省到能救回的那档上。"""
+    """白名单的另一半：跑题档（历史 8 块重问救回 4 块）**照旧重问**，别把省时间省到能救回的那档上。
+
+    Args:
+        profile: 用于匹配与提示词生成的候选人简历。
+    """
     跑题 = "我是孙文昆，看到贵司要做支付网关，我有 Java 后端经验，主导过 Oracle→PostgreSQL 数据库迁移。"
     ai = RecordAI([跑题, _GOOD])
     g = build_greeting(ai, profile, _job_with("负责支付渠道对接与网关建设。"), make_match(), 120)
@@ -617,6 +909,11 @@ def test_offtopic_draft_still_gets_its_retry(profile):
 
 
 def test_jd_only_claim_gets_targeted_retry(profile):
+    """验证 jd only claim gets targeted retry 的预期行为。
+
+    Args:
+        profile: 用于匹配与提示词生成的候选人简历。
+    """
     岗位 = _job_with("负责无人船智能平台，支撑 APP、遥控器、无人船通信和远程控船。")
     坏稿 = ("我是孙文昆，看到贵司要做无人船智能平台，我没做过这块，但在 Java 和 Spring Boot 上有经验，"
             "主导过使用 Spring Boot 搭建后端服务，支撑多端通信和远程控船功能。")
@@ -630,6 +927,11 @@ def test_jd_only_claim_gets_targeted_retry(profile):
 
 
 def test_unsupported_number_gets_targeted_retry(profile):
+    """验证 unsupported number gets targeted retry 的预期行为。
+
+    Args:
+        profile: 用于匹配与提示词生成的候选人简历。
+    """
     坏稿 = "我是孙文昆，看到贵司要做 Java 后端，我有丰富经验，主导过 Spring Cloud 微服务，提升系统性能 20%。"
     好稿 = ("我是孙文昆，看到贵司要做 Java 后端，我有丰富经验，"
             "主导过日本某大型银行手机银行「目标储蓄计划」核心模块开发。")
@@ -641,6 +943,11 @@ def test_unsupported_number_gets_targeted_retry(profile):
 
 
 def test_targeted_retry_still_bad_falls_back_without_relaxing_guard(profile):
+    """验证 targeted retry still bad falls back without relaxing guard 的预期行为。
+
+    Args:
+        profile: 用于匹配与提示词生成的候选人简历。
+    """
     坏稿 = "我是孙文昆，看到贵司要做 Java 后端，我有丰富经验，主导过 Spring Cloud 微服务，提升系统性能 20%。"
     ai = RetryAI([坏稿, 坏稿])
     g = build_greeting(ai, profile, make_job(), make_match(), 120)
@@ -654,6 +961,9 @@ def test_pre_rules_do_not_weaken_the_contradiction_guard(profile):
     三件事一起断：① 提示词没把检查关掉（切除发生 ⇒ 证明守卫先响过）；
     ② **不重问**（历史 6 块 0 块救回，多问一次只是多烧 40-212 秒）⇒ 模型只被调用 1 次；
     ③ 发出去的正文里不再有自我否定。
+
+    Args:
+        profile: 用于匹配与提示词生成的候选人简历。
     """
     矛盾 = ("我是孙文昆，看到贵司要做 Java 微服务，我没做过这块，"
             "但在 Spring Cloud 上有经验，主导过统一 API 规范与技术文档。")
@@ -666,6 +976,11 @@ def test_pre_rules_do_not_weaken_the_contradiction_guard(profile):
 
 
 def test_demands_profile_skills_picks_only_present_terms(profile):
+    """验证 demands profile skills picks only present terms 的预期行为。
+
+    Args:
+        profile: 用于匹配与提示词生成的候选人简历。
+    """
     from jobbot.greeting import demands_profile_skills
 
     有 = demands_profile_skills(_job_with("要做 Java 微服务与 Selenium 自动化。"), profile)
@@ -685,7 +1000,11 @@ _GOOD_AI = ("我是孙文昆，看到贵司要做大模型应用后端，我用 
 
 
 def test_pre_ai_named_when_job_mentions_ai(profile):
-    """JD 涉 AI ⇒ 首探就带上 Cursor/Qoder 那两条档案原词（本场这一档 9 行拒绝、最大单档）。"""
+    """JD 涉 AI ⇒ 首探就带上 Cursor/Qoder 那两条档案原词（本场这一档 9 行拒绝、最大单档）。
+
+    Args:
+        profile: 用于匹配与提示词生成的候选人简历。
+    """
     ai = RecordAI([_GOOD_AI])
     g = build_greeting(ai, profile, _job_with("负责大模型应用的后端服务，需要 Spring Boot 与接口设计。"),
                        make_match(), 120)
@@ -694,7 +1013,11 @@ def test_pre_ai_named_when_job_mentions_ai(profile):
 
 
 def test_pre_ai_absent_when_job_has_no_ai(profile):
-    """负对照：不涉 AI 的岗不许被塞 AI 素材（否则每条招呼语都在讲 AI＝跑题制造机）。"""
+    """负对照：不涉 AI 的岗不许被塞 AI 素材（否则每条招呼语都在讲 AI＝跑题制造机）。
+
+    Args:
+        profile: 用于匹配与提示词生成的候选人简历。
+    """
     # 这一句既要**不含 AI 字样**、也要**不点名任何档案技能**（否则第 6 号那段会正当注入，
     # 负对照就变成在判"两段都不许出现"——11-06 那把"动了别的臂"的错尺的同类）
     ai = RecordAI([_GOOD])
@@ -703,7 +1026,11 @@ def test_pre_ai_absent_when_job_has_no_ai(profile):
 
 
 def test_pre_ai_missing_project_gets_targeted_retry_without_weakening_guard(profile):
-    """带上提醒也不放松守卫：首探没写 AI 项目照样判死，二稿定向重问通过后才收。"""
+    """带上提醒也不放松守卫：首探没写 AI 项目照样判死，二稿定向重问通过后才收。
+
+    Args:
+        profile: 用于匹配与提示词生成的候选人简历。
+    """
     ai = RecordAI([_GOOD, _GOOD_AI])
     g = build_greeting(ai, profile, _job_with("负责大模型应用的后端服务，需要 Spring Boot。"),
                        make_match(), 120)
@@ -715,7 +1042,11 @@ def test_pre_ai_missing_project_gets_targeted_retry_without_weakening_guard(prof
 
 
 def test_both_notes_compose(profile):
-    """两条按岗说明同时命中（档案里有的技能＋涉 AI）时，两段都要在首探里，且不互相吃掉。"""
+    """两条按岗说明同时命中（档案里有的技能＋涉 AI）时，两段都要在首探里，且不互相吃掉。
+
+    Args:
+        profile: 用于匹配与提示词生成的候选人简历。
+    """
     ai = RecordAI([_GOOD_AI])
     build_greeting(ai, profile, _job_with("要做 Java 微服务架构，并参与大模型应用的后端服务。"),
                    make_match(), 120)
@@ -727,7 +1058,11 @@ def test_both_notes_compose(profile):
 # ---- 第 24 号（#80 之后剩下的那一小步）：档案词带空格、正文不带空格 ⇒ 比较前要归一化 ----
 
 def test_alias_skill_with_space_is_still_a_contradiction(profile):
-    """11-18 平台原句（途游游戏）：档案已写「AI 辅助编程」，正文写「AI辅助编程」⇒ 旧比较器看不见。"""
+    """11-18 平台原句（途游游戏）：档案已写「AI 辅助编程」，正文写「AI辅助编程」⇒ 旧比较器看不见。
+
+    Args:
+        profile: 用于匹配与提示词生成的候选人简历。
+    """
     from jobbot.greeting import _contradictory_not_done
 
     真句 = ("我是孙文昆，看到贵司要做AI辅助编程，我没做过这块，"
@@ -738,7 +1073,11 @@ def test_alias_skill_with_space_is_still_a_contradiction(profile):
 
 
 def test_alias_skill_negative_control_unlisted_domain(profile):
-    """负对照：档案真没有的域（区块链智能合约）说「没做过」是诚实，不许被归一化顺手扩大成误杀。"""
+    """负对照：档案真没有的域（区块链智能合约）说「没做过」是诚实，不许被归一化顺手扩大成误杀。
+
+    Args:
+        profile: 用于匹配与提示词生成的候选人简历。
+    """
     from jobbot.greeting import _contradictory_not_done
     assert _contradictory_not_done(
         "我是孙文昆，看到贵司要做区块链智能合约，我没做过这块，但在 Java 后端上有经验，主导过 Selenium 平台。",
@@ -746,7 +1085,11 @@ def test_alias_skill_negative_control_unlisted_domain(profile):
 
 
 def test_skill_membership_ignores_spaces(profile):
-    """`未包含任何简历技能` 也吃这一步：正文写「AI辅助编程」而档案是「AI 辅助编程」时该算命中。"""
+    """`未包含任何简历技能` 也吃这一步：正文写「AI辅助编程」而档案是「AI 辅助编程」时该算命中。
+
+    Args:
+        profile: 用于匹配与提示词生成的候选人简历。
+    """
     from jobbot.greeting import validate_greeting
     from jobbot.models import Job
     正文 = "我是孙文昆，看到贵司要做结算清分，我在AI辅助编程上有实践经验，用 Spring Boot 做过订单服务。"
@@ -756,7 +1099,11 @@ def test_skill_membership_ignores_spaces(profile):
 
 
 def test_should_retry_whitelist_is_the_link_to_the_length_bucket(profile):
-    """白名单必须接住生产校验器给出的前缀，且只放行可定向重问的档位。"""
+    """白名单必须接住生产校验器给出的前缀，且只放行可定向重问的档位。
+
+    Args:
+        profile: 用于匹配与提示词生成的候选人简历。
+    """
     from jobbot.greeting import RETRY_WHITELIST, _too_long_reason, should_retry, validate_greeting
     from jobbot.models import Job
 
@@ -795,6 +1142,9 @@ def test_self_negation_strip_rescues_only_the_rejected_draft(profile):
        这一臂挡的是"无条件改写产出"——那等于把诚实的免责声明也一并删掉；
     ③ 宾语是档案里的**具体技能**（「我没做过微服务」）⇒ 矛盾守卫必须照常判死、照常回退模板。
        这一臂挡的是"借切除把缺陷藏起来"，也是这把刀与丁（放宽守卫）的分界。
+
+    Args:
+        profile: 用于匹配与提示词生成的候选人简历。
     """
     被拒 = ("我是孙文昆，看到贵司需要Java和Python开发，我没有做过这块，但在Java后端开发上有经验，"
             "主导过使用Cursor AI Agent完成系统移行，优化了性能。")
@@ -826,6 +1176,9 @@ def test_ai_material_tokens_are_generic(tmp_path):
     ② 技能表里有「Docker」与「AI Agent」两枚 ⇒ 取词**不许**出现 `Docker`。
        第一版我把 `all_skills` 拼进语料，`… Docker AI Agent AI辅助编程` 这种拼接让 Docker 混了进来，
        于是"正文提了任何英文词"都算点名素材 ⇒ 这枚度量恒真（11-06 那一族）。
+
+    Args:
+        tmp_path: pytest 提供的临时目录路径。
     """
     from jobbot.config import load_profile
     from jobbot.greeting import ai_material_named, ai_material_tokens

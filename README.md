@@ -4,6 +4,37 @@
 
 AI 求职自动化工具：按配置搜索职位、匹配评分、生成个性化打招呼语、投递并记账。默认只读，只有显式确认才会真正发送消息。
 
+## 产品化 Quickstart（2026-11-28）
+
+```bash
+pip install -e .
+jobbot --version
+jobbot init --path jobbot-workspace
+cd jobbot-workspace
+$EDITOR config/profile.yaml
+jobbot --config config/config.yaml doctor
+./start_jobbot.py                 # 只计划：搜索、评分、生成招呼语
+./start_jobbot.py --send          # 外发：仅在明确授权后使用
+```
+
+`jobbot init` 会生成独立工作区，包含脱敏配置模板、浏览器扩展、启动器和验收工具；安装包通过 `pyproject.toml` 提供 `jobbot` 命令与 `jobbot --version`。项目级 Qoder skills 位于 `.qoder/skills/`，覆盖安装配置、只计划、授权发送、监控排障与验收。
+
+| 技能 | 用途 |
+| --- | --- |
+| `/jobbot-setup` | 安装、初始化、简历配置、doctor 与登录 |
+| `/jobbot-plan` | 只搜索/评分/生成招呼语，不发送 |
+| `/jobbot-safe-send` | 仅在明确授权后外发并对账 |
+| `/jobbot-monitor` | 只读监控进程、日志与扩展状态 |
+| `/jobbot-accept` | 验收计划、发送、台账、间隔与退出清理 |
+
+构建安装包：
+
+```bash
+python -m build
+```
+
+以下章节保留历史说明；当前平台、模型与数量以 `config/config.yaml` 和 `AGENTS.md` 为准。
+
 ## 1. 目标对照
 
 | `AGENTS.md` | 实现 |
