@@ -254,5 +254,5 @@ examples/
 # 单测只活在一台机器上＝换机就变成「代码在、牙没了」。
 # （编译与缓存目录仍由上面第 2 条 `__pycache__/`、第 52 条 `.pytest_cache/` 挡着。）
 
-assets/
+assets/*.png
 config/
