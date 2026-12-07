@@ -4,6 +4,26 @@
 > 口径标签：**[平台实跑]** = 在 BOSS 站内真跑；**[本机实跑]** = 只到本机 / 离线夹具 / 本地模型，没有上平台。
 > 搬家记录：README.md 第 9 节「验证状态」的条目原样移到本文件末尾「验证状态（自 README.md 第 9 节搬入）」一节，字句未改（仅一处方向措辞修正，见 2026-11-02 条目）。
 
+## 2026-11-30 看门狗日志、51job 简历名与 BOSS/智联发送修复（0.5.80）
+
+- **日志问题根因**：`store_watch.py` 每轮 `prune()` 都把同一批 incomplete 帧与无 manifest 帧重新打印。现场 `boss/zhaopin/51job1796036326` 的看门狗日志最终 3719 行、692938 字节，其中 `[半截帧]` 1707 行、`[无 manifest 帧]` 1707 行，绝大多数是同一批名称的重复提示。
+- **日志修复**：新增 `notice_changes()`，按名称集合去重；同一批只提示一次，集合变化或清空后重新出现才再次提示。隔离跑场 EXIT=0，总输出 4 行，其中半截帧 1 行、无壳帧 1 行。源码与发布资源两份副本逐字节相同。
+- **版本控制边界**：两份 `store_watch.py` 原被 `data/` 忽略规则吞掉，修复不会进入 diff；`.gitignore` 现只精确放行 `data/verify-20261104/store_watch.py` 与 `src/jobbot/resources/data/verify-20261104/store_watch.py`，其余运行数据仍忽略。本批未提交、未 push。
+- **当前 run 收官**：`boss1796036326` 发送记录 3 条（sent 2 / failed 1，失败原因为“等待聊天页超时”）；`zhaopin1796036326` 发送状态停在 `active=true / index=0 / records=[]`，900 秒无心跳收腿生效，主任务未继续无限等待；`51job1796036326` 计划 3 条、发送记录 3 条均 failed，原因均为“51job 缺少对应地区的附件简历名配置”。主进程随后自然退出，runner/watchdog 现读为空，桥健康度为 false，19:59:54–19:59:55 刷新三份日报。
+- **51job 配置修复**：简历名已正确保存在 plan state，但 `job51Apply(current)` 只收到单条职位结果，未收到 state 上的 `resumeLocalName/resumeNonLocalName`。现调用时显式合并这两个字段，并补生产接线断言；下一场启动生效。
+- **BOSS 聊天页超时根因**：真实弹窗诊断显示平台先发送默认招呼并显示“已向BOSS发送消息”，代码点击“继续沟通”后仍留在详情页调用 `sendHere`，随后 `armSendWatchdog` 在发送锁内睡眠 90 秒；聊天页的 `handleChatPage` 拿不到同一把锁，AI 招呼发不出去。现改为 BOSS 点击“继续沟通”后立即返回并释放锁，由聊天页接管 `pendingChat`。
+- **智联发送腿停更根因**：计划岗位号是 `114300610`，详情 URL 是 `CZ120537350J00114300610.htm`；旧 `pageJobId()` 返回带前导零的 `00114300610`，与计划号不等，触发 `location.href` 只改 hash 的“假导航”。同文档不会重跑内容脚本，状态于是停在 `entryNavigatedFor=114300610 / records=[]`。新增 `zhaopinJobId()` 去掉数字岗位号前导零，入口比对恢复一致。
+- **验证**：全量 `pytest` EXIT=0，收集 465 项；Ruff（`src tests start_jobbot.py`）、扩展 JS `node --check`、注释覆盖（Python 119 / JS 6 / gaps=0）、`git diff --check` 均通过。新增 BOSS 交还聊天页行为测试与智联前导零正负例；入口守卫正对照 6 格判红 0、负对照 EXIT=1，发送前硬闸正对照 21 格判红 0、负对照 EXIT=1。现场配置已被外部改为 `dedupe_window_days: 30`，全量测试时临时切到 AGENTS 的 7 日口径，结束后按原字节恢复（SHA256 `6eaf21c4…664ee`），未覆盖用户配置。版本统一为 `0.5.80`。
+
+## 2026-11-30 排除公司发送前硬闸、卡死收腿与日报补出（0.5.79）
+
+- **排除公司漏拦根因**：发送前 `requestScore` 已返回 `passed/skipped/reasons`，但扩展只检查 `duplicate`，公司排除或其它硬闸在计划后改配置时仍可能被放行。现改为 `skipped=true` 或 `passed!==true` 一律跳过，并保留硬闸原因；缺通过判定同样 Fail-close。
+- **51job 卡死根因**：现场 `51job1796017261` 的发送状态停在 `active=true / index=0 / currentJobId=174328822 / records=[]`，`updated_at=2026-11-30T06:28:23.016Z`，主任务继续等待导致没有收官和报告。发送前评分请求现加 30 秒超时；51job 附件简历确认后的 30 秒等待改为从点击确认时起算，不再复用选简历时的旧截止时间。
+- **日志与报告收腿**：`wait_run` 在 400 秒时告警，在 900 秒无心跳时返回失败态，让失败路径继续刷新日报，不再耗满默认 180 分钟。已用 `.venv/bin/jobbot --config config/config.yaml report` 补出 `reports/jobbot-report-2026-11-30-all.md`（4786 字节）、`-boss.md`（2341 字节）、`-zhaopin.md`（2382 字节）；台账现读已投递 6 条，BOSS 3、智联 3，51job 0。
+- **排除公司现场核对**：当前配置为 `exclude_companies: [科锐国际]`；智联与 51job 计划状态均带该配置，三平台已通过计划结果未出现该公司；SQLite `applications` 中公司名含「科锐国际」或「科悦国际」均为 0 行。本条只证明这一场台账未出现这两家公司，不把“未出现”扩大成历史全部发送都已被拦截。
+- **验证**：发送硬闸正对照 21 格判红 0，负对照 EXIT=1 且缺字段摘臂自证成立；全量 `pytest` EXIT=0，收集 462 项；Ruff（`src tests start_jobbot.py`）、全部扩展 JS `node --check`、注释覆盖（Python 119 / JS 6 / gaps=0）、`git diff --check` 均通过。源码与发布资源的启动器、内容脚本、manifest、档案占位逐字节相同。版本统一为 `0.5.79`，未提交、未 push。
+- **旧 run 边界**：用户 13:40 启动的 PID 3234 仍加载修复前的 `0.5.78`，本批未终止该用户进程、未重跑整场、未新增外发；上述卡死收腿与发送前硬闸修复从下一次启动起生效。
+
 ## 2026-11-27 空白标签页、后台监控生命周期与日志目录修复
 
 - **空白标签页根因**：计划浏览器启动与发送重连路径都先打开 `about:blank`，再打开目标 URL，真实 Chromium CDP 负对照因此数到 2 页，其中 1 页是空白页。两处现改为只启动目标 URL；真实 Chromium 正对照数到 1 页，没有 `about:blank`。

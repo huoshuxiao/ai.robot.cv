@@ -225,6 +225,18 @@ logs/
 # jobbot runtime data (ledger, plans, reports, browser profile, debug dumps)
 data/
 
+# 看门狗是启动器依赖的运行工具，不是运行时数据；只放行这一枚，其余 data 内容仍不入库。
+!data/
+data/*
+!data/verify-20261104/
+data/verify-20261104/*
+!data/verify-20261104/store_watch.py
+!src/jobbot/resources/data/
+src/jobbot/resources/data/*
+!src/jobbot/resources/data/verify-20261104/
+src/jobbot/resources/data/verify-20261104/*
+!src/jobbot/resources/data/verify-20261104/store_watch.py
+
 # 日报已从 data/reports/ 挪到与 data/ 同级的 reports/，但**默认仍不进版本库**：
 # 里面是公司名＋招呼语原文，一旦提交就很难收回（推出去更难收回）。
 # 想把日报纳入版本管理就删掉下面这一行（这是选择，不是遗漏）。

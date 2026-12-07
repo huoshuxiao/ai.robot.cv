@@ -260,6 +260,27 @@ def test_prune_keeps_incomplete_frames_and_names_them(tmp_path):
     assert (出 / "20261110-000000").exists(), "证据目录被剪掉了"
 
 
+def test_notice_changes_suppresses_repeated_frame_warnings():
+    """同一批半截帧与无壳帧只提示一次，集合变化或重新出现时再次提示。"""
+    模 = _看门狗()
+    已报 = {}
+    收 = {"半截": ["20261127-173801"], "无壳": ["20261118-001817"]}
+
+    assert 模.notice_changes(收, 已报) == {
+        "半截": ("20261127-173801",), "无壳": ("20261118-001817",),
+    }
+    assert 模.notice_changes(收, 已报) == {}
+    收["半截"] = ["20261127-173801", "20261127-173802"]
+    assert 模.notice_changes(收, 已报) == {
+        "半截": ("20261127-173801", "20261127-173802"),
+    }
+    assert 模.notice_changes({"半截": [], "无壳": []}, 已报) == {}
+    assert 模.notice_changes(收, 已报) == {
+        "半截": ("20261127-173801", "20261127-173802"),
+        "无壳": ("20261118-001817",),
+    }
+
+
 # ---- start_jobbot 的三样时间 ----
 
 def test_duration_reads_as_hours_minutes_seconds():

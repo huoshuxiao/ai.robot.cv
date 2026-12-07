@@ -220,7 +220,7 @@ def test_zhaopin_extension_matches_search_root(tmp_cfg):
     root = Path(__file__).resolve().parents[1]
     manifest = json.loads((root / "extension" / "manifest.json").read_text(encoding="utf-8"))
     content = (root / "extension" / "content.js").read_text(encoding="utf-8")
-    assert manifest["version"] == "0.5.78"
+    assert manifest["version"] == "0.5.80"
     assert "offscreen" in manifest["permissions"]
     assert "https://i.zhaopin.com/*" in manifest["host_permissions"]
     assert "https://i.zhaopin.com/im*" in manifest["content_scripts"][0]["matches"]
@@ -374,6 +374,42 @@ def test_zhaopin_chat_input_selector_ignores_extension_panel(root):
     result = subprocess.run([node, "-e", script], text=True, capture_output=True)
     assert result.returncode == 0, result.stderr
     assert "POS=2 NEG=1 RED=0" in result.stdout
+
+
+def test_zhaopin_job_id_normalizes_leading_zero(root):
+    """智联详情 URL 的前导零岗位号必须与计划岗位号一致。
+
+    Args:
+        root: 仓库根目录或测试指定的根路径。
+    """
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if node is None:
+        import pytest
+        pytest.skip("node 不可用")
+    content = (root / "extension" / "content.js").read_text(encoding="utf-8")
+    body = content.split("// BEGIN zhaopinJobId", 1)[1].split(
+        "// END zhaopinJobId", 1
+    )[0]
+    script = f"""
+      const body = {json.dumps(body)};
+      const run = (source) => new Function(source + '\\nreturn zhaopinJobId;')();
+      const fn = run(body);
+      if (fn('/jobdetail/CZ120537350J00114300610.htm') !== '114300610') throw new Error('前导零未归一化');
+      if (fn('/jobdetail/CC857441410J40642583101.htm') !== '40642583101') throw new Error('普通数字岗位号被改坏');
+      if (fn('/jobdetail/CCL1307987640J40934183503.htm') !== '40934183503') throw new Error('带前缀岗位号被改坏');
+      if (fn('/jobs/') !== '') throw new Error('非详情页未返回空');
+      const broken = body.replace('replace(/^0+', 'replace(/^9+');
+      if (broken === body || run(broken)('/jobdetail/CZ120537350J00114300610.htm') === '114300610') {{
+        throw new Error('负对照没有复现旧前导零行为');
+      }}
+      console.log('ZHAOPIN_JOB_ID_POS=4 NEG=1 RED=0');
+    """
+    result = subprocess.run([node, "-e", script], text=True, capture_output=True)
+    assert result.returncode == 0, result.stderr
+    assert "ZHAOPIN_JOB_ID_POS=4 NEG=1 RED=0" in result.stdout
 
 
 def test_zhaopin_chat_button_requires_pointer_sequence(root):

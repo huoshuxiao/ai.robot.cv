@@ -115,6 +115,46 @@ def test_parse_job_detail(root):
     assert updated.raw["already_chat"] is True
 
 
+def test_boss_default_greeting_hands_off_to_chat_page(root):
+    """BOSS 默认招呼弹窗点击后立即交还聊天页，不占锁等待 90 秒。
+
+    Args:
+        root: 仓库根目录或测试指定的根路径。
+    """
+    import json
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if node is None:
+        import pytest
+        pytest.skip("node 不可用")
+    content = (root / "extension" / "content.js").read_text(encoding="utf-8")
+    start = content.index("if (continueButton) {", content.index("async function autoSendCurrentUnlocked"))
+    end = content.index("if (IS_ZHAOPIN && location.hostname", start)
+    body = content[start:end]
+    script = f"""
+      const body = {json.dumps(body)};
+      const AsyncFunction = Object.getPrototypeOf(async function() {{}}).constructor;
+      const run = (source, isZhaopin) => new AsyncFunction(
+        'continueButton', 'IS_ZHAOPIN', 'setStatus', 'sleep',
+        source + '\\nreturn "after";'
+      )({{click() {{}}}}, isZhaopin, () => {{}}, async () => {{}});
+      (async () => {{
+        const boss = await run(body, false);
+        const zhaopin = await run(body, true);
+        if (boss !== undefined) throw new Error('BOSS 未立即交还聊天页');
+        if (zhaopin !== 'after') throw new Error('智联分支被 BOSS 修复误伤');
+        const broken = body.replace('if (!IS_ZHAOPIN) {{', 'if (false) {{');
+        if (broken === body || await run(broken, false) !== 'after') throw new Error('负对照未复现锁内等待');
+        console.log('BOSS_CHAT_HANDOFF_POS=2 NEG=1 RED=0');
+      }})().catch((error) => {{console.error(error);process.exit(1);}});
+    """
+    result = subprocess.run([node, "-e", script], text=True, capture_output=True)
+    assert result.returncode == 0, result.stderr
+    assert "BOSS_CHAT_HANDOFF_POS=2 NEG=1 RED=0" in result.stdout
+
+
 def test_detect_guard(root):
     """验证 detect guard 的预期行为。
 

@@ -478,7 +478,17 @@
    * @param {object} job 岗位信息。
   */
   async function requestScore(job) {
-    return await chrome.runtime.sendMessage({ type: "score_job", job });
+    let timer = null;
+    try {
+      return await Promise.race([
+        chrome.runtime.sendMessage({ type: "score_job", job }),
+        new Promise((resolve, reject) => {
+          timer = setTimeout(() => reject(new Error("发送前评分请求超时（30 秒）")), 30000);
+        }),
+      ]);
+    } finally {
+      if (timer !== null) clearTimeout(timer);
+    }
   }
 
   /**
@@ -2502,22 +2512,29 @@
   /**
    * 从当前 URL 解析平台岗位编号。
   */
+  // BEGIN zhaopinJobId
+  /**
+   * 从智联详情路径提取岗位号，并去掉 URL 中的前导零。
+   * @param {string} pathname 当前页面路径。
+   */
+  function zhaopinJobId(pathname) {
+    const match = String(pathname || "").match(/\/jobdetail\/([^/?#]+)\.htm/);
+    if (!match) return "";
+    const numeric = match[1].match(/J(\d+)$/);
+    return numeric ? numeric[1].replace(/^0+(?=\d)/, "") : match[1];
+  }
+  // END zhaopinJobId
+
   function pageJobId() {
     if (IS_51JOB) {
       const match = location.pathname.match(/\/[^/]+\/([^/]+)\.html/);
       if (match) return match[1];
       return new URLSearchParams(location.hash.replace(/^#/, "")).get("jobbot_job_id") || "";
     }
-    const pattern = IS_ZHAOPIN
-      ? /\/jobdetail\/([^/?#]+)\.htm/
-      : /\/job_detail\/([^/?#]+)\.html/;
+    if (IS_ZHAOPIN) return zhaopinJobId(location.pathname);
+    const pattern = /\/job_detail\/([^/?#]+)\.html/;
     const match = location.pathname.match(pattern);
-    if (!match) return "";
-    if (IS_ZHAOPIN) {
-      const numeric = match[1].match(/J(\d+)$/);
-      return numeric ? numeric[1] : match[1];
-    }
-    return match[1];
+    return match ? match[1] : "";
   }
 
   // BEGIN autoSendEntryAction —— 纯函数，data/verify-20261104/entry-guard-teeth.mjs 按这对标记切回原文直接跑
@@ -2549,6 +2566,10 @@
   function autoSendDuplicateAction(result) {
     if (!result || result.ok !== true) {
       return { action: "skip", reason: "发送前去重检查失败" };
+    }
+    if (result.skipped === true || result.passed !== true) {
+      const reason = (result.reasons || []).join("；") || "发送前重新评分未通过硬闸";
+      return { action: "skip", reason };
     }
     if (result.duplicate === true) {
       return { action: "skip", reason: result.duplicate_reason || "台账判为重复" };
@@ -2625,7 +2646,8 @@
       .pop();
     if (!confirm) return { ok: false, error: "51job 未找到附件简历发送按钮" };
     zhaopinChatActivation(confirm);
-    while (Date.now() < deadline) {
+    const confirmDeadline = Date.now() + 30000;
+    while (Date.now() < confirmDeadline) {
       if (location.pathname.includes("applysuccess.php") || document.body.innerText.includes("投递成功")) {
         return { ok: true };
       }
@@ -2712,7 +2734,11 @@
       return;
     }
     if (IS_51JOB) {
-      const applied = await job51Apply(current);
+      const applied = await job51Apply({
+        ...current,
+        resumeLocalName: state.resumeLocalName,
+        resumeNonLocalName: state.resumeNonLocalName,
+      });
       await autoSendAdvance(state, applied.ok, applied.error, applied.ok ? "sent" : "failed");
       return;
     }
@@ -2779,6 +2805,10 @@
    setStatus("已发送默认招呼，进入聊天…");
    continueButton.click();
    await sleep(2500);
+   if (!IS_ZHAOPIN) {
+     setStatus("已发送默认招呼，等待聊天页发送 AI 招呼…");
+     return;
+   }
    }
    if (IS_ZHAOPIN && location.hostname !== "i.zhaopin.com") {
    setStatus("等待聊天页发送 AI 招呼…");

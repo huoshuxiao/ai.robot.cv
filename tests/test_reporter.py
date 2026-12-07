@@ -487,6 +487,33 @@ def test_wait_run_ignores_stale_error_after_reload(monkeypatch):
     assert got["updated_at"] == "new-done"
 
 
+def test_wait_run_fails_fast_when_heartbeat_stops(monkeypatch, capsys):
+    """扩展静默卡死时立即失败收腿，让主任务继续刷报告。
+
+    Args:
+        monkeypatch: pytest 提供的环境、属性和模块替换夹具。
+        capsys: pytest 提供的标准输出与标准错误捕获夹具。
+    """
+    from datetime import datetime, timedelta, timezone
+
+    import start_jobbot
+
+    old = (datetime.now(timezone.utc) - timedelta(seconds=901)).isoformat()
+    monkeypatch.setattr(
+        start_jobbot.ar,
+        "read_state",
+        lambda *args, **kwargs: ({"run": "r1", "active": True, "updated_at": old}, "", True),
+    )
+    monkeypatch.setattr(start_jobbot.time, "sleep", lambda seconds: None)
+
+    got = start_jobbot.wait_run("jobbotAutoSendState", "r1", 10)
+
+    assert got["stalled"] is True
+    assert got["active"] is False
+    assert "心跳停止超过 900 秒" in got["error"]
+    assert "[卡死收腿]" in capsys.readouterr().out
+
+
 def test_use_extension_storage_selects_current_profile(tmp_path):
     """验证 use extension storage selects current profile 的预期行为。
 

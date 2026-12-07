@@ -297,14 +297,19 @@ Args:
             if got.get("active") is False:
                 return got
             ua = got.get("updated_at") or ""
-            if ua and not stall_warned:
+            if ua:
                 try:
                     import datetime
                     t = datetime.datetime.fromisoformat(ua.replace("Z", "+00:00")).timestamp()
-                    if time.time() - t > 400:
+                    age = time.time() - t
+                    if age > 400 and not stall_warned:
                         log(f"[卡死告警] {key} active=true 但心跳停了 >400s（updated_at={ua}）；"
                             "扩展可能静默出错，去看存储 trace 的 error 条目")
                         stall_warned = True
+                    if age > 900:
+                        error = f"心跳停止超过 900 秒（updated_at={ua}），按扩展卡死收腿"
+                        log(f"[卡死收腿] {key} run={run_id}：{error}")
+                        return {**got, "active": False, "error": error, "stalled": True}
                 except ValueError:
                     pass
         time.sleep(5)
